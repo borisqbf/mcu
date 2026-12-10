@@ -19,10 +19,10 @@ private:
     void HandleDebug();
     void HandleDebugSave();
     void HandleLogs();
+    void SetDateTime();
     
     WebServer server;
     WiFiManager wm;
 };
 
 #endif
-

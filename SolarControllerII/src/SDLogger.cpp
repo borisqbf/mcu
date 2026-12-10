@@ -37,7 +37,7 @@ String SDLogger::GetTimestamp() {
         return String(buf);
     }
     // Fallback if NTP not yet synced
-    return String("[Uptime: ") + String(millis() / 1000) + "s]";
+    return String("Uptime: ") + String(millis() / 1000) + "s";
 }
 
 void SDLogger::Log(const char* level, const char* msg) {
