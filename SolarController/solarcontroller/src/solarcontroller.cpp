@@ -17,8 +17,8 @@ enum PowerMode : byte
 };
 
 PowerMode mode = OnGrid;
-float OnGridThreshold = 21.0;
-float OnSolarThreshold = 24.0;
+float OnGridThreshold = 23.4;
+float OnSolarThreshold = 25;
 unsigned long lastPressed = 0;
 
 RenogyController *renogyController = RenogyController::GetInstance();
