@@ -3,8 +3,8 @@
   triggers:
   - trigger: state
     entity_id: binary_sensor.gw2000c_rain_state_piezo
-    from: Dry
-    to: Wet
+    from: 'off'
+    to: 'on'
   conditions:
   - condition: state
     entity_id: cover.eco_pergola
@@ -25,8 +25,10 @@
   triggers:
   - trigger: state
     entity_id: binary_sensor.gw2000c_rain_state_piezo
-    from: Wet
-    to: Dry
+    from: 'on'
+    to: 'off'
+    for:
+      minutes: 15
   conditions:
   - condition: state
     entity_id: input_boolean.pergola_was_open_before_rain
@@ -103,41 +105,28 @@
       seconds: 0
   conditions: []
   actions:
-  - action: notify.smtp_notifier
-    metadata: {}
-    data:
-      message: The garage door has been open for 5 minutes
-      title: The garage door is open
+  - variables:
+      report_title: WARNING - Garage Door Open
+      report_message: |
+        The garage door has been open for 5 minutes.
   - action: notify.notify
-    metadata: {}
+    continue_on_error: true
     data:
-      message: The garage door has been open for 5 minutes
-  mode: single
-- id: '1770930203997'
-  alias: Welcome home notification
-  description: ''
-  triggers:
-  - trigger: state
-    entity_id:
-    - device_tracker.iphone_2
-    to:
-    - home
-  conditions:
-  - not:
-    - condition: state
-      entity_id: vacuum.belosnezhka
-      state:
-      - unavailable
-  actions:
-  - action: notify.notify
-    metadata: {}
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: persistent_notification.create
+    continue_on_error: true
     data:
-      message: Please Disconnect Launtel NBN
-  - action: notify.smtp_notifier
-    metadata: {}
+      notification_id: garage_door_open
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: smtp.send_message
+    continue_on_error: true
+    target:
+      entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
     data:
-      message: Please Disconnect Launtel NBN
-      title: Launtel NBN is active
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
   mode: single
 - id: '1770942885279'
   alias: 'Balcony Door Open Notification - Rain '
@@ -146,22 +135,43 @@
   - trigger: numeric_state
     entity_id:
     - sensor.gw2000c_event_rain_piezo
-    above: 5
+    above: 2
+  - trigger: state
+    entity_id:
+    - binary_sensor.lumi_lumi_sensor_magnet_aq2_opening
+    from: 'off'
+    to: 'on'
   conditions:
   - condition: state
     entity_id: binary_sensor.lumi_lumi_sensor_magnet_aq2_opening
     state:
     - 'on'
+  - condition: numeric_state
+    entity_id: sensor.gw2000c_event_rain_piezo
+    above: 2
   actions:
-  - action: notify.smtp_notifier
-    metadata: {}
-    data:
-      message: It is raining heavily - please close the balcony door
-      title: The balcony door is open
+  - variables:
+      report_title: WARNING - Balcony Door Open (Rain)
+      report_message: |
+        It has been raining outside - please close the balcony door.
   - action: notify.notify
-    metadata: {}
+    continue_on_error: true
     data:
-      message: It is raining heavily - please close the balcony door
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: persistent_notification.create
+    continue_on_error: true
+    data:
+      notification_id: balcony_door_rain
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: smtp.send_message
+    continue_on_error: true
+    target:
+      entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+    data:
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
   mode: single
 - id: '1770943147279'
   alias: Balcony Door Open Notification - Wind
@@ -171,21 +181,42 @@
     entity_id:
     - sensor.gw2000c_wind_speed
     above: 40
+  - trigger: state
+    entity_id:
+    - binary_sensor.lumi_lumi_sensor_magnet_aq2_opening
+    from: 'off'
+    to: 'on'
   conditions:
   - condition: state
     entity_id: binary_sensor.lumi_lumi_sensor_magnet_aq2_opening
     state:
     - 'on'
+  - condition: numeric_state
+    entity_id: sensor.gw2000c_wind_speed
+    above: 40
   actions:
-  - action: notify.smtp_notifier
-    metadata: {}
-    data:
-      message: It is windy outside - please close the balcony door
-      title: The balcony door is open
+  - variables:
+      report_title: WARNING - Balcony Door Open (Wind)
+      report_message: |
+        It is windy outside - please close the balcony door.
   - action: notify.notify
-    metadata: {}
+    continue_on_error: true
     data:
-      message: It is windy outside - please close the balcony door
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: persistent_notification.create
+    continue_on_error: true
+    data:
+      notification_id: balcony_door_wind
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: smtp.send_message
+    continue_on_error: true
+    target:
+      entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+    data:
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
   mode: single
 - id: '1770943548633'
   alias: Balcony Door Open Notification - Night
@@ -199,15 +230,28 @@
     state:
     - 'on'
   actions:
-  - action: notify.smtp_notifier
-    metadata: {}
-    data:
-      message: Please keep the balcony door closed for night time
-      title: The balcony door is open
+  - variables:
+      report_title: WARNING - Balcony Door Open (Night)
+      report_message: |
+        Please keep the balcony door closed for night time.
   - action: notify.notify
-    metadata: {}
+    continue_on_error: true
     data:
-      message: Please keep the balcony door closed for night time
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: persistent_notification.create
+    continue_on_error: true
+    data:
+      notification_id: balcony_door_night
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: smtp.send_message
+    continue_on_error: true
+    target:
+      entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+    data:
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
   mode: single
 - id: '1771905210942'
   alias: Patio Door Open Notification - Rain
@@ -216,7 +260,13 @@
   - trigger: numeric_state
     entity_id:
     - sensor.gw2000c_event_rain_piezo
-    above: 5
+    above: 2
+  - trigger: state
+    entity_id:
+    - binary_sensor.patio_door_1_opening
+    - binary_sensor.patio_door_2_opening
+    from: 'off'
+    to: 'on'
   conditions:
   - condition: or
     conditions:
@@ -228,16 +278,35 @@
       entity_id: binary_sensor.patio_door_2_opening
       state:
       - 'on'
+  - condition: numeric_state
+    entity_id: sensor.gw2000c_event_rain_piezo
+    above: 2
   actions:
-  - action: notify.smtp_notifier
-    metadata: {}
-    data:
-      message: It is raining heavily - please close the patio doors
-      title: The patio doors are open
+  - variables:
+      report_title: WARNING - Patio Doors Open (Rain)
+      report_message: |
+        It has been raining outside - please close the patio doors.
+
+        Patio door 1: {{ 'Open' if is_state('binary_sensor.patio_door_1_opening', 'on') else ('Closed' if is_state('binary_sensor.patio_door_1_opening', 'off') else 'Unknown') }}
+        Patio door 2: {{ 'Open' if is_state('binary_sensor.patio_door_2_opening', 'on') else ('Closed' if is_state('binary_sensor.patio_door_2_opening', 'off') else 'Unknown') }}
   - action: notify.notify
-    metadata: {}
+    continue_on_error: true
     data:
-      message: It is raining heavily - please close the pation doors
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: persistent_notification.create
+    continue_on_error: true
+    data:
+      notification_id: patio_door_rain
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: smtp.send_message
+    continue_on_error: true
+    target:
+      entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+    data:
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
   mode: single
 - id: '1771906135987'
   alias: Patio Door Open Notification - Wind
@@ -247,6 +316,12 @@
     entity_id:
     - sensor.gw2000c_wind_speed
     above: 40
+  - trigger: state
+    entity_id:
+    - binary_sensor.patio_door_1_opening
+    - binary_sensor.patio_door_2_opening
+    from: 'off'
+    to: 'on'
   conditions:
   - condition: or
     conditions:
@@ -258,16 +333,35 @@
       entity_id: binary_sensor.patio_door_2_opening
       state:
       - 'on'
+  - condition: numeric_state
+    entity_id: sensor.gw2000c_wind_speed
+    above: 40
   actions:
-  - action: notify.smtp_notifier
-    metadata: {}
-    data:
-      message: It is windy outside  - please close the patio doors
-      title: The patio doors are open
+  - variables:
+      report_title: WARNING - Patio Doors Open (Wind)
+      report_message: |
+        It is windy outside - please close the patio doors.
+
+        Patio door 1: {{ 'Open' if is_state('binary_sensor.patio_door_1_opening', 'on') else ('Closed' if is_state('binary_sensor.patio_door_1_opening', 'off') else 'Unknown') }}
+        Patio door 2: {{ 'Open' if is_state('binary_sensor.patio_door_2_opening', 'on') else ('Closed' if is_state('binary_sensor.patio_door_2_opening', 'off') else 'Unknown') }}
   - action: notify.notify
-    metadata: {}
+    continue_on_error: true
     data:
-      message: It is windy outside  - please close the pation doors
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: persistent_notification.create
+    continue_on_error: true
+    data:
+      notification_id: patio_door_wind
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: smtp.send_message
+    continue_on_error: true
+    target:
+      entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+    data:
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
   mode: single
 - id: '1771906712699'
   alias: Patio Door Open Notification - Night
@@ -287,15 +381,31 @@
       state:
       - 'on'
   actions:
-  - action: notify.smtp_notifier
-    metadata: {}
-    data:
-      message: Please keep the pation doors closed for night time
-      title: The patio doors are open
+  - variables:
+      report_title: WARNING - Patio Doors Open (Night)
+      report_message: |
+        Please keep the patio doors closed for night time.
+
+        Patio door 1: {{ 'Open' if is_state('binary_sensor.patio_door_1_opening', 'on') else ('Closed' if is_state('binary_sensor.patio_door_1_opening', 'off') else 'Unknown') }}
+        Patio door 2: {{ 'Open' if is_state('binary_sensor.patio_door_2_opening', 'on') else ('Closed' if is_state('binary_sensor.patio_door_2_opening', 'off') else 'Unknown') }}
   - action: notify.notify
-    metadata: {}
+    continue_on_error: true
     data:
-      message: Please keep the pation doors closed for night time
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: persistent_notification.create
+    continue_on_error: true
+    data:
+      notification_id: patio_door_night
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: smtp.send_message
+    continue_on_error: true
+    target:
+      entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+    data:
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
   mode: single
 - id: '1772344306081'
   alias: Dimmer Bathroom
@@ -611,15 +721,28 @@
       seconds: 0
   conditions: []
   actions:
-  - action: notify.smtp_notifier
-    metadata: {}
-    data:
-      message: The front door has been open for 5 minutes
-      title: The front door is open
+  - variables:
+      report_title: WARNING - Front Door Open
+      report_message: |
+        The front door has been open for 5 minutes.
   - action: notify.notify
-    metadata: {}
+    continue_on_error: true
     data:
-      message: The front door has been open for 5 minutes
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: persistent_notification.create
+    continue_on_error: true
+    data:
+      notification_id: front_door_open
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: smtp.send_message
+    continue_on_error: true
+    target:
+      entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+    data:
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
   mode: single
 - id: '1778545016965'
   alias: Basement Hallway Lights
@@ -974,7 +1097,7 @@
   - action: switch.turn_off
     metadata: {}
     target:
-      entity_id: switch.fans_switch_1
+      entity_id: switch.fans_switch_2
     data: {}
   mode: single
 - id: '1797132726829'
