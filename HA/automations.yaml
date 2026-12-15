@@ -1,0 +1,1424 @@
+- id: pergola_close_on_rain
+  alias: Pergola - Close on rain
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.gw2000c_rain_state_piezo
+    from: Dry
+    to: Wet
+  conditions:
+  - condition: state
+    entity_id: cover.eco_pergola
+    state:
+    - open
+  actions:
+  - action: input_boolean.turn_on
+    data: {}
+    target:
+      entity_id: input_boolean.pergola_was_open_before_rain
+  - action: cover.close_cover
+    data: {}
+    target:
+      entity_id: cover.eco_pergola
+  mode: single
+- id: pergola_restore_after_rain
+  alias: Pergola - Restore after rain
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.gw2000c_rain_state_piezo
+    from: Wet
+    to: Dry
+  conditions:
+  - condition: state
+    entity_id: input_boolean.pergola_was_open_before_rain
+    state:
+    - 'on'
+  actions:
+  - target:
+      entity_id: cover.eco_pergola
+    action: cover.open_cover
+    data: {}
+  - action: input_boolean.turn_off
+    data: {}
+    target:
+      entity_id: input_boolean.pergola_was_open_before_rain
+  mode: single
+- id: '1770103405598'
+  alias: Watch Movies
+  description: ''
+  triggers:
+  - trigger: state
+    entity_id:
+    - media_player.shield
+    for:
+      hours: 0
+      minutes: 0
+      seconds: 30
+    to:
+    - playing
+    from:
+    - paused
+  conditions:
+  - condition: state
+    entity_id: media_player.eba8c0ec
+    state:
+    - 'on'
+  actions:
+  - action: script.watch_movies
+    metadata: {}
+    data: {}
+  mode: single
+- id: '1770107247596'
+  alias: Finish Watching
+  description: ''
+  triggers:
+  - trigger: state
+    entity_id:
+    - media_player.shield_3
+    to:
+    - 'off'
+    for:
+      hours: 0
+      minutes: 0
+      seconds: 3
+  conditions: []
+  actions:
+  - action: script.general_lighting
+    metadata: {}
+    data: {}
+  mode: single
+- id: '1770886263951'
+  alias: Garage Door Open Alert
+  description: ''
+  triggers:
+  - trigger: state
+    entity_id:
+    - binary_sensor.ikea_of_sweden_parasoll_door_window_sensor
+    from:
+    - 'off'
+    to:
+    - 'on'
+    for:
+      hours: 0
+      minutes: 5
+      seconds: 0
+  conditions: []
+  actions:
+  - action: notify.smtp_notifier
+    metadata: {}
+    data:
+      message: The garage door has been open for 5 minutes
+      title: The garage door is open
+  - action: notify.notify
+    metadata: {}
+    data:
+      message: The garage door has been open for 5 minutes
+  mode: single
+- id: '1770930203997'
+  alias: Welcome home notification
+  description: ''
+  triggers:
+  - trigger: state
+    entity_id:
+    - device_tracker.iphone_2
+    to:
+    - home
+  conditions:
+  - not:
+    - condition: state
+      entity_id: vacuum.belosnezhka
+      state:
+      - unavailable
+  actions:
+  - action: notify.notify
+    metadata: {}
+    data:
+      message: Please Disconnect Launtel NBN
+  - action: notify.smtp_notifier
+    metadata: {}
+    data:
+      message: Please Disconnect Launtel NBN
+      title: Launtel NBN is active
+  mode: single
+- id: '1770942885279'
+  alias: 'Balcony Door Open Notification - Rain '
+  description: ''
+  triggers:
+  - trigger: numeric_state
+    entity_id:
+    - sensor.gw2000c_event_rain_piezo
+    above: 5
+  conditions:
+  - condition: state
+    entity_id: binary_sensor.lumi_lumi_sensor_magnet_aq2_opening
+    state:
+    - 'on'
+  actions:
+  - action: notify.smtp_notifier
+    metadata: {}
+    data:
+      message: It is raining heavily - please close the balcony door
+      title: The balcony door is open
+  - action: notify.notify
+    metadata: {}
+    data:
+      message: It is raining heavily - please close the balcony door
+  mode: single
+- id: '1770943147279'
+  alias: Balcony Door Open Notification - Wind
+  description: ''
+  triggers:
+  - trigger: numeric_state
+    entity_id:
+    - sensor.gw2000c_wind_speed
+    above: 40
+  conditions:
+  - condition: state
+    entity_id: binary_sensor.lumi_lumi_sensor_magnet_aq2_opening
+    state:
+    - 'on'
+  actions:
+  - action: notify.smtp_notifier
+    metadata: {}
+    data:
+      message: It is windy outside - please close the balcony door
+      title: The balcony door is open
+  - action: notify.notify
+    metadata: {}
+    data:
+      message: It is windy outside - please close the balcony door
+  mode: single
+- id: '1770943548633'
+  alias: Balcony Door Open Notification - Night
+  description: ''
+  triggers:
+  - trigger: time
+    at: '22:30:00'
+  conditions:
+  - condition: state
+    entity_id: binary_sensor.lumi_lumi_sensor_magnet_aq2_opening
+    state:
+    - 'on'
+  actions:
+  - action: notify.smtp_notifier
+    metadata: {}
+    data:
+      message: Please keep the balcony door closed for night time
+      title: The balcony door is open
+  - action: notify.notify
+    metadata: {}
+    data:
+      message: Please keep the balcony door closed for night time
+  mode: single
+- id: '1771905210942'
+  alias: Patio Door Open Notification - Rain
+  description: ''
+  triggers:
+  - trigger: numeric_state
+    entity_id:
+    - sensor.gw2000c_event_rain_piezo
+    above: 5
+  conditions:
+  - condition: or
+    conditions:
+    - condition: state
+      entity_id: binary_sensor.patio_door_1_opening
+      state:
+      - 'on'
+    - condition: state
+      entity_id: binary_sensor.patio_door_2_opening
+      state:
+      - 'on'
+  actions:
+  - action: notify.smtp_notifier
+    metadata: {}
+    data:
+      message: It is raining heavily - please close the patio doors
+      title: The patio doors are open
+  - action: notify.notify
+    metadata: {}
+    data:
+      message: It is raining heavily - please close the pation doors
+  mode: single
+- id: '1771906135987'
+  alias: Patio Door Open Notification - Wind
+  description: ''
+  triggers:
+  - trigger: numeric_state
+    entity_id:
+    - sensor.gw2000c_wind_speed
+    above: 40
+  conditions:
+  - condition: or
+    conditions:
+    - condition: state
+      entity_id: binary_sensor.patio_door_1_opening
+      state:
+      - 'on'
+    - condition: state
+      entity_id: binary_sensor.patio_door_2_opening
+      state:
+      - 'on'
+  actions:
+  - action: notify.smtp_notifier
+    metadata: {}
+    data:
+      message: It is windy outside  - please close the patio doors
+      title: The patio doors are open
+  - action: notify.notify
+    metadata: {}
+    data:
+      message: It is windy outside  - please close the pation doors
+  mode: single
+- id: '1771906712699'
+  alias: Patio Door Open Notification - Night
+  description: ''
+  triggers:
+  - trigger: time
+    at: '22:30:00'
+  conditions:
+  - condition: or
+    conditions:
+    - condition: state
+      entity_id: binary_sensor.patio_door_1_opening
+      state:
+      - 'on'
+    - condition: state
+      entity_id: binary_sensor.patio_door_2_opening
+      state:
+      - 'on'
+  actions:
+  - action: notify.smtp_notifier
+    metadata: {}
+    data:
+      message: Please keep the pation doors closed for night time
+      title: The patio doors are open
+  - action: notify.notify
+    metadata: {}
+    data:
+      message: Please keep the pation doors closed for night time
+  mode: single
+- id: '1772344306081'
+  alias: Dimmer Bathroom
+  description: ''
+  triggers:
+  - event_type: zha_event
+    event_data:
+      device_id: fb4ddbcd08e5a6d687c66adfbc131e96
+    trigger: event
+  actions:
+  - choose:
+    - conditions:
+      - condition: template
+        value_template: '{{ trigger.event.data.command == ''on'' }}'
+      sequence:
+      - target:
+          entity_id: light.wifi_smart_switch
+        action: light.turn_on
+    - conditions:
+      - condition: template
+        value_template: '{{ trigger.event.data.command == ''off'' }}'
+      sequence:
+      - target:
+          entity_id: light.wifi_smart_switch
+        action: light.turn_off
+    - conditions:
+      - condition: template
+        value_template: '{{ trigger.event.data.command == ''move_with_on_off'' }}'
+      sequence:
+      - repeat:
+          while:
+          - condition: template
+            value_template: '{{ is_state(''light.wifi_smart_switch'',''on'') }}
+
+              '
+          sequence:
+          - data:
+              entity_id: light.wifi_smart_switch
+              brightness_step: 10
+            action: light.turn_on
+          - delay: 0.3
+    - conditions:
+      - condition: template
+        value_template: '{{ trigger.event.data.command == ''move'' }}'
+      sequence:
+      - repeat:
+          while:
+          - condition: template
+            value_template: '{{ is_state(''light.wifi_smart_switch'',''on'') }}
+
+              '
+          sequence:
+          - data:
+              entity_id: light.wifi_smart_switch
+              brightness_step: -10
+            action: light.turn_on
+          - delay: 0.3
+    - conditions:
+      - condition: template
+        value_template: '{{ trigger.event.data.command == ''stop'' }}'
+      sequence: []
+  mode: restart
+- id: '1773835884062'
+  alias: Switch Garden Lifgts On at the Dusk
+  description: ''
+  triggers:
+  - trigger: numeric_state
+    entity_id:
+    - sensor.gw2000c_solar_lux
+    below: 100
+    for:
+      hours: 0
+      minutes: 1
+      seconds: 0
+  conditions:
+  - condition: time
+    after: '17:00:00'
+  actions:
+  - action: script.1773835574150
+    metadata: {}
+    data: {}
+  mode: single
+- id: '1773836030225'
+  alias: Switch Garden Lights Off at Night
+  description: ''
+  triggers:
+  - trigger: time
+    at: '23:00:00'
+    weekday:
+    - sun
+    - mon
+    - tue
+    - wed
+    - thu
+    - fri
+    - sat
+  conditions: []
+  actions:
+  - action: script.garden_lights_off
+    metadata: {}
+    data: {}
+  - action: script.pergola_lights_off
+    metadata: {}
+    data: {}
+  mode: single
+- id: '1774072161880'
+  alias: Enter Home Theatre
+  description: ''
+  triggers:
+  - type: occupied
+    device_id: b786511fc6b1a9c3aabf54da7c135a14
+    entity_id: 1632b0cdefcafef848f3d4bec571d321
+    domain: binary_sensor
+    metadata:
+      secondary: false
+    trigger: device
+  conditions:
+  - condition: state
+    entity_id: media_player.shield_3
+    state:
+    - 'off'
+  actions:
+  - action: switch.turn_on
+    metadata: {}
+    target:
+      entity_id: switch.wifi_smart_switch
+    data: {}
+  - action: switch.turn_on
+    metadata: {}
+    target:
+      entity_id: switch.wifi_smart_switch_switch_1
+    data: {}
+  mode: single
+- id: '1774072271116'
+  alias: New automation
+  description: ''
+  triggers:
+  - type: not_occupied
+    device_id: b786511fc6b1a9c3aabf54da7c135a14
+    entity_id: 1632b0cdefcafef848f3d4bec571d321
+    domain: binary_sensor
+    trigger: device
+  conditions: []
+  actions:
+  - action: switch.turn_off
+    metadata: {}
+    target:
+      entity_id:
+      - switch.wifi_smart_switch
+      - switch.wifi_smart_switch_2
+      - switch.wifi_smart_switch_5
+      device_id: 615933461cc34097ba991544d1a57f40
+    data: {}
+  - action: media_player.turn_off
+    metadata: {}
+    data: {}
+    target:
+      entity_id: media_player.eba8c0ec
+  mode: single
+- id: '1776044477864'
+  alias: Heated Bed On
+  description: ''
+  triggers:
+  - trigger: time
+    at: '21:00:00'
+  conditions: []
+  actions:
+  - action: switch.turn_on
+    metadata: {}
+    data: {}
+    target:
+      entity_id: switch.meross_smart_plug1
+  - action: switch.turn_on
+    metadata: {}
+    target:
+      entity_id: switch.anna_s_bed
+    data: {}
+  mode: single
+- id: '1776044657848'
+  alias: Heated Bed Off
+  description: ''
+  triggers:
+  - trigger: time
+    at: 09:00:00
+  conditions: []
+  actions:
+  - action: switch.turn_off
+    metadata: {}
+    data: {}
+    target:
+      entity_id: switch.meross_smart_plug1
+  - action: switch.turn_off
+    metadata: {}
+    target:
+      entity_id: switch.anna_s_bed
+    data: {}
+  mode: single
+- id: '1776141161705'
+  alias: Sunroom Floor lamp On
+  description: ''
+  triggers:
+  - type: occupied
+    device_id: 727e5cb481dbb68570e5aa329d641fc3
+    entity_id: 893da32f42349ad2cd416a90bf866145
+    domain: binary_sensor
+    trigger: device
+  conditions:
+  - type: is_illuminance
+    condition: device
+    device_id: 727e5cb481dbb68570e5aa329d641fc3
+    entity_id: 7712b5e2c161b66e5db2e2256710aaa9
+    domain: sensor
+    below: 10
+  actions:
+  - action: switch.turn_on
+    metadata: {}
+    target:
+      entity_id: switch.advanced_energy_monitoring_smartplug
+    data: {}
+  mode: single
+- id: '1776141429314'
+  alias: Sunroom Floor lamp Off
+  description: ''
+  triggers:
+  - type: not_occupied
+    device_id: 727e5cb481dbb68570e5aa329d641fc3
+    entity_id: 893da32f42349ad2cd416a90bf866145
+    domain: binary_sensor
+    trigger: device
+    for:
+      hours: 0
+      minutes: 3
+      seconds: 0
+  conditions: []
+  actions:
+  - action: switch.turn_off
+    metadata: {}
+    target:
+      entity_id: switch.advanced_energy_monitoring_smartplug
+    data: {}
+  mode: single
+- id: '1776659561510'
+  alias: Bathroom Fan Humidity Control
+  description: Turn fan on/off based on humidity with timeout
+  triggers:
+  - entity_id:
+    - sensor.master_ensuite_humidity_raising
+    above: 0.5
+    trigger: numeric_state
+  - trigger: numeric_state
+    entity_id:
+    - sensor.ewelink_snzb_02p_humidity
+    for:
+      hours: 0
+      minutes: 0
+      seconds: 30
+    above: 70
+  actions:
+  - target:
+      entity_id: switch.wifi_smart_switch_3
+    action: switch.turn_on
+    data: {}
+  - wait_for_trigger:
+    - entity_id:
+      - sensor.ewelink_snzb_02p_humidity
+      below: sensor.batroom_fan_switch_off_humidity
+      trigger: numeric_state
+      for:
+        hours: 0
+        minutes: 0
+        seconds: 30
+    - trigger: numeric_state
+      entity_id:
+      - sensor.master_ensuite_humidity_raising
+      for:
+        hours: 0
+        minutes: 0
+        seconds: 30
+      above: -0.1
+      below: 0
+    - trigger: numeric_state
+      entity_id:
+      - sensor.ewelink_snzb_02p_humidity
+      for:
+        hours: 0
+        minutes: 0
+        seconds: 30
+      below: 65
+    timeout:
+      hours: 0
+      minutes: 45
+      seconds: 0
+      milliseconds: 0
+    continue_on_timeout: true
+  - target:
+      entity_id: switch.wifi_smart_switch_3
+    action: switch.turn_off
+  mode: restart
+- id: '1777233899514'
+  alias: Front Door Open Alert
+  description: ''
+  triggers:
+  - trigger: state
+    entity_id:
+    - binary_sensor.front_door_door_2
+    from:
+    - 'off'
+    to:
+    - 'on'
+    for:
+      hours: 0
+      minutes: 5
+      seconds: 0
+  conditions: []
+  actions:
+  - action: notify.smtp_notifier
+    metadata: {}
+    data:
+      message: The front door has been open for 5 minutes
+      title: The front door is open
+  - action: notify.notify
+    metadata: {}
+    data:
+      message: The front door has been open for 5 minutes
+  mode: single
+- id: '1778545016965'
+  alias: Basement Hallway Lights
+  description: ''
+  triggers:
+  - trigger: state
+    entity_id:
+    - binary_sensor.basement_pir_occupancy
+    from:
+    - 'off'
+    to:
+    - 'on'
+  conditions: []
+  actions:
+  - action: switch.turn_on
+    metadata: {}
+    target:
+      entity_id: switch.wifi_smart_switch_4
+    data: {}
+  - wait_for_trigger:
+    - trigger: state
+      entity_id:
+      - binary_sensor.basement_pir_occupancy
+      from:
+      - 'on'
+      to:
+      - 'off'
+  - delay:
+      hours: 0
+      minutes: 5
+      seconds: 0
+      milliseconds: 0
+  - action: switch.turn_off
+    metadata: {}
+    target:
+      entity_id: switch.wifi_smart_switch_4
+    data: {}
+  mode: restart
+- id: '1779069246146'
+  alias: Study Upstairs Fan control
+  description: ''
+  triggers:
+  - trigger: numeric_state
+    entity_id:
+    - sensor.temperature_and_humidity_1_temperature
+    above: 27
+  conditions:
+  - condition: time
+    after: 08:00:00
+  actions:
+  - action: switch.turn_on
+    metadata: {}
+    data: {}
+    target:
+      entity_id: switch.fans_switch_1
+  - wait_for_trigger:
+    - trigger: numeric_state
+      entity_id:
+      - sensor.temperature_and_humidity_1_temperature
+      for:
+        hours: 0
+        minutes: 1
+        seconds: 0
+      below: sensor.heat_extractor_cutoff_temperature
+    - trigger: time
+      at: '19:00:00'
+    timeout:
+      hours: 10
+      minutes: 0
+      seconds: 0
+      milliseconds: 0
+  - action: switch.turn_off
+    metadata: {}
+    data: {}
+    target:
+      entity_id: switch.fans_switch_1
+  mode: single
+- id: '1779069667061'
+  alias: Sunroom fan control
+  description: ''
+  triggers:
+  - trigger: numeric_state
+    entity_id:
+    - sensor.temperature_and_humidity_2_temperature
+    above: 27
+  conditions:
+  - condition: time
+    after: 09:00:00
+  actions:
+  - action: switch.turn_on
+    metadata: {}
+    data: {}
+    target:
+      entity_id: switch.fans_switch_2
+  - wait_for_trigger:
+    - trigger: numeric_state
+      entity_id:
+      - sensor.temperature_and_humidity_2_temperature
+      for:
+        hours: 0
+        minutes: 1
+        seconds: 0
+      below: sensor.heat_extractor_cutoff_temperature
+    - trigger: time
+      at: '19:00:00'
+    timeout:
+      hours: 10
+      minutes: 0
+      seconds: 0
+      milliseconds: 0
+  - action: switch.turn_off
+    metadata: {}
+    data: {}
+    target:
+      entity_id: switch.fans_switch_2
+  mode: single
+- id: enable_climate_card
+  alias: 'MQTT: Initialize Climate Card on Boot'
+  description: Forces Tasmota baseline and explicitly injects a startup state into
+    HA
+  triggers:
+  - event: start
+    trigger: homeassistant
+  actions:
+  - delay: 00:00:10
+  - data:
+      topic: cmnd/tasmota_sunroom_ac/irhvac
+      payload: '{"Vendor":"DAIKIN","Power":"Off","Mode":"Cool","Temp":22,"FanSpeed":"Auto","SwingV":"Off"}'
+    action: mqtt.publish
+  - data:
+      topic: cmnd/tasmota_stdyupstr_ac/irhvac
+      payload: '{"Vendor":"DAIKIN","Power":"Off","Mode":"Cool","Temp":22,"FanSpeed":"Auto","SwingV":"Off"}'
+    action: mqtt.publish
+  - delay: 00:00:02
+  - data:
+      topic: tele/tasmota_sunroom_ac/RESULT
+      payload: '{"IrReceived":{"Protocol":"DAIKIN","Bits":280,"Data":"","Repeat":0,"IRHVAC":{"Vendor":"DAIKIN","Model":-1,"Command":"Control","Mode":"Cool","Power":"Off","Celsius":"On","Temp":22,"FanSpeed":"Auto","SwingV":"Off","SwingH":"Auto","Quiet":"Off","Turbo":"Off","Econo":"Off","Light":"Off","Filter":"Off","Clean":"Off","Beep":"Off","Sleep":-1,"iFeel":"Off","SensorTemp":null}}}'
+    action: mqtt.publish
+  - data:
+      topic: tele/tasmota_stdyupstr_ac/RESULT
+      payload: '{"IrReceived":{"Protocol":"DAIKIN","Bits":280,"Data":"","Repeat":0,"IRHVAC":{"Vendor":"DAIKIN","Model":-1,"Command":"Control","Mode":"Cool","Power":"Off","Celsius":"On","Temp":22,"FanSpeed":"Auto","SwingV":"Off","SwingH":"Auto","Quiet":"Off","Turbo":"Off","Econo":"Off","Light":"Off","Filter":"Off","Clean":"Off","Beep":"Off","Sleep":-1,"iFeel":"Off","SensorTemp":null}}}'
+    action: mqtt.publish
+- id: '1780125829328'
+  alias: 'Climate: Sunroom AC State Bridge'
+  description: Mirrors stat responses to the tele topic to wake up the HA gauge instantly
+  triggers:
+  - topic: stat/tasmota_sunroom_ac/RESULT
+    trigger: mqtt
+  conditions: []
+  actions:
+  - data:
+      topic: tele/tasmota_sunroom_ac/RESULT
+      payload: '{{ trigger.payload }}'
+    action: mqtt.publish
+  mode: parallel
+  max: 10
+- id: '1780455025868'
+  alias: Occupancy Simulation Evening
+  description: ''
+  triggers:
+  - trigger: sun
+    event: sunset
+    offset: '1200'
+  conditions:
+  - condition: state
+    entity_id: input_boolean.vacation_mode
+    state:
+    - 'on'
+  actions:
+  - delay:
+      minutes: '{{ range(0, 31) | random }}'
+  - action: switch.turn_on
+    target:
+      entity_id: switch.advanced_energy_monitoring_smartplug
+    data: {}
+  - delay:
+      minutes: '{{ range(5, 10) | random }}'
+  - action: switch.turn_off
+    target:
+      entity_id: switch.advanced_energy_monitoring_smartplug
+    data: {}
+  - delay:
+      minutes: '{{ range(20, 46) | random }}'
+  - action: light.turn_on
+    metadata: {}
+    target:
+      entity_id: light.esphome_kitchen_island_bench_light
+    data: {}
+  - delay:
+      minutes: '{{ range(30, 55) | random }}'
+  - action: light.turn_off
+    metadata: {}
+    target:
+      entity_id: light.esphome_kitchen_island_bench_light
+    data: {}
+  - delay:
+      minutes: '{{ range(33, 55) | random }}'
+  - action: light.turn_on
+    metadata: {}
+    target:
+      entity_id: light.wifi_smart_switch
+    data: {}
+  - delay:
+      minutes: '{{ range(2, 5) | random }}'
+  - action: light.turn_off
+    metadata: {}
+    target:
+      entity_id: light.wifi_smart_switch
+    data: {}
+  - delay:
+      minutes: '{{ range(33, 55) | random }}'
+  - action: light.turn_on
+    metadata: {}
+    target:
+      entity_id: light.wifi_smart_switch
+    data: {}
+  - delay:
+      minutes: '{{ range(2, 5) | random }}'
+  - action: light.turn_off
+    metadata: {}
+    target:
+      entity_id: light.wifi_smart_switch
+    data: {}
+  mode: restart
+- id: '1783841972868'
+  alias: 'Climate: Study Upstairs AC State Bridge'
+  description: Mirrors stat responses to the tele topic to wake up the HA gauge instantly
+  triggers:
+  - trigger: mqtt
+    options:
+      topic: stat/tasmota_stdyupstr_ac/RESULT
+  conditions: []
+  actions:
+  - data:
+      topic: tele/tasmota_stdyupstr_ac/RESULT
+      payload: '{{ trigger.payload }}'
+    action: mqtt.publish
+  mode: parallel
+  max: 10
+- id: '1792396151831'
+  alias: Solar control - room curtains
+  description: Control curtains using sun position and Ecowitt solar radiation
+  triggers:
+  - trigger: time_pattern
+    minutes: /5
+  - trigger: homeassistant
+    event: start
+  conditions: []
+  actions:
+  - variables:
+      azimuth: '{{ state_attr(''sun.sun'', ''azimuth'') | float(0) }}'
+      elevation: '{{ state_attr(''sun.sun'', ''elevation'') | float(-90) }}'
+      solar_radiation: '{{ states(''sensor.gw2000c_solar_radiation'') | float(0) }}'
+  - variables:
+      sun_se: "{{ elevation > 0 and elevation < 70\n   and (((azimuth - 120 + 180)
+        % 360 - 180) | abs) < 90 }}"
+      sun_ne: "{{ elevation > 0 and elevation < 70\n   and (((azimuth - 60 + 180)
+        % 360 - 180) | abs) < 90 }}"
+      sun_north: "{{ elevation > 0 and elevation < 70\n   and (((azimuth + 180) %
+        360 - 180) | abs) < 90 }}"
+  - if:
+    - condition: template
+      value_template: '{{ sun_se and solar_radiation > 200 }}'
+    - condition: state
+      entity_id: cover.curtain_southeast
+      state: open
+    then:
+    - action: cover.close_cover
+      target:
+        entity_id: cover.curtain_southeast
+  - if:
+    - condition: template
+      value_template: '{{ not sun_se or solar_radiation < 120 }}'
+    - condition: state
+      entity_id: cover.curtain_southeast
+      state: closed
+    then:
+    - action: cover.open_cover
+      target:
+        entity_id: cover.curtain_southeast
+  - if:
+    - condition: template
+      value_template: '{{ sun_ne and solar_radiation > 200 }}'
+    - condition: state
+      entity_id: cover.curtain_northeast
+      state: open
+    then:
+    - action: cover.close_cover
+      target:
+        entity_id: cover.curtain_northeast
+  - if:
+    - condition: template
+      value_template: '{{ not sun_ne or solar_radiation < 120 }}'
+    - condition: state
+      entity_id: cover.curtain_northeast
+      state: closed
+    then:
+    - action: cover.open_cover
+      target:
+        entity_id: cover.curtain_northeast
+  - if:
+    - condition: template
+      value_template: '{{ sun_north and solar_radiation > 200 }}'
+    - condition: state
+      entity_id: cover.curtain_north
+      state: open
+    then:
+    - action: cover.close_cover
+      target:
+        entity_id: cover.curtain_north
+  - if:
+    - condition: template
+      value_template: '{{ not sun_north or solar_radiation < 120 }}'
+    - condition: state
+      entity_id: cover.curtain_north
+      state: closed
+    then:
+    - action: cover.open_cover
+      target:
+        entity_id: cover.curtain_north
+  mode: single
+- id: '1792902491769'
+  alias: Exhaust Fan Off when AC is On - Study
+  description: ''
+  triggers:
+  - trigger: climate.turned_on
+    target:
+      entity_id: climate.study_upstairs_ac
+    options:
+      behavior: each
+      for: 00:00:00
+  conditions: []
+  actions:
+  - action: switch.turn_off
+    metadata: {}
+    target:
+      entity_id: switch.fans_switch_1
+    data: {}
+  mode: single
+- id: '1792902652133'
+  alias: Exhaust Fan Off when AC is On - Sunroom
+  description: ''
+  triggers:
+  - trigger: climate.turned_on
+    target:
+      entity_id: climate.sunroom_ac
+    options:
+      behavior: each
+      for: 00:00:00
+  conditions: []
+  actions:
+  - action: switch.turn_off
+    metadata: {}
+    target:
+      entity_id: switch.fans_switch_1
+    data: {}
+  mode: single
+- id: '1797132726829'
+  alias: Automatic Garden Irrigation
+  description: Alternate-day irrigation using recycled or potable water
+  triggers:
+  - trigger: time
+    at: '22:00:00'
+  conditions:
+  - condition: template
+    value_template: '{{ (now().date() - as_datetime(''2026-01-01'').date()).days %
+      2 == 0 }}
+
+      '
+  actions:
+  - choose:
+    - conditions:
+      - condition: numeric_state
+        entity_id: sensor.side_yard_rw_tank_controller_water_level_percentage
+        above: 10
+      sequence:
+      - variables:
+          start_time: '{{ as_timestamp(now()) }}'
+      - action: cover.open_cover
+        target:
+          entity_id: cover.rw_tank_controller_recycled_water_valve
+      - delay: 00:00:02
+      - wait_template: "{% set volume = states('sensor.side_yard_rw_tank_controller_recycled_water_dispensed')
+          %} {% set level = states('sensor.side_yard_rw_tank_controller_water_level_percentage')
+          %} {{ not is_number(volume)\n   or not is_number(level)\n   or volume |
+          float(0) >= 200\n   or level | float(0) <= 10 }}\n"
+        timeout: 00:40:00
+        continue_on_timeout: true
+      - variables:
+          stop_reason: "{% if not wait.completed %}\n  Maximum runtime exceeded\n{%
+            elif not is_number(states('sensor.side_yard_rw_tank_controller_recycled_water_dispensed'))\n
+            \    or not is_number(states('sensor.side_yard_rw_tank_controller_water_level_percentage'))
+            %}\n  Sensor unavailable\n{% elif states('sensor.side_yard_rw_tank_controller_water_level_percentage')
+            | float(0) <= 10 %}\n  Low recycled water level\n{% else %}\n  Target
+            volume reached\n{% endif %}\n"
+      - action: cover.close_cover
+        target:
+          entity_id: cover.rw_tank_controller_recycled_water_valve
+      - wait_template: '{{ is_state(''binary_sensor.rw_tank_controller_recycled_valve_closed'',
+          ''on'') }}
+
+          '
+        timeout: 00:00:35
+        continue_on_timeout: true
+      - variables:
+          valve_status: '{{ ''Closed'' if wait.completed else ''WARNING: Closure not
+            confirmed'' }}
+
+            '
+          duration: '{{ ((as_timestamp(now()) - start_time) / 60) | round(1) }}
+
+            '
+      - delay: 00:00:05
+      - action: notify.notify
+        data:
+          title: Recycled Water Irrigation Report
+          message: 'Reason: {{ stop_reason | trim }}
+
+            Duration: {{ duration }} min
+
+            Water dispensed: {{ states(''sensor.side_yard_rw_tank_controller_recycled_water_dispensed'')
+            }} L
+
+            Remaining RWT level: {{ states(''sensor.side_yard_rw_tank_controller_water_level_percentage'')
+            }}%
+
+            Valve status: {{ valve_status | trim }}
+
+            '
+    - conditions:
+      - condition: template
+        value_template: '{% set level = states(''sensor.side_yard_rw_tank_controller_water_level_percentage'')
+          %} {{ is_number(level) and level | float(0) <= 10 }}
+
+          '
+      sequence:
+      - action: switch.turn_on
+        target:
+          entity_id: switch.smart_sprinkler_timer_1b0094afd360_watering
+      - action: notify.notify
+        data:
+          title: Potable Water Irrigation
+          message: 'Potable water irrigation activated for 10 minutes.
+
+            Reason: Insufficient recycled water.
+
+            RWT level: {{ states(''sensor.side_yard_rw_tank_controller_water_level_percentage'')
+            }}%
+
+            '
+    default:
+    - action: notify.notify
+      data:
+        title: Irrigation Failed
+        message: 'Irrigation skipped because the RWT water level sensor is unavailable.
+
+          '
+  mode: single
+- id: '1797139302531'
+  alias: Irrigation - Decision Engine
+  description: 'Weather-aware irrigation scheduling using Ecowitt actual measurements
+    and BOM forecasts.
+
+    '
+  triggers:
+  - trigger: time
+    at: '22:00:00'
+  conditions: []
+  actions:
+  - variables:
+      dry_run: false
+      standard_volume: 200
+      soil_moisture_skip_threshold: 60
+      hot_weather_threshold: 30
+      tank_minimum_level: 10
+      summer_interval: 2
+      autumn_interval: 3
+      winter_interval: 3
+      spring_interval: 2
+      hot_weather_interval: 1
+      actual_rain_low: 2
+      actual_rain_medium: 5
+      actual_rain_high: 10
+      forecast_rain_low: 3
+      forecast_rain_medium: 5
+      forecast_rain_high: 10
+      potable_flow_rate: 18.56
+      potable_max_duration: 720
+  - variables:
+      current_month: '{{ now().month }}'
+      soil_moisture: '{{ states(''sensor.gw2000c_soil_moisture_1'') | float(none)
+        }}
+
+        '
+      actual_max_temp: "{{ states('sensor.outside_gw2000c_maximum_temperature_last_24_hours')\n
+        \  | float(none) }}\n"
+      rain_24h: "{{ states('sensor.gw2000c_24h_rain_piezo')\n   | float(none) }}\n"
+      rain_48h: "{{ states('sensor.outside_gw2000c_rainfall_last_48_hours')\n   |
+        float(none) }}\n"
+      rain_72h: "{{ states('sensor.outside_gw2000c_rainfall_last_72_hours')\n   |
+        float(none) }}\n"
+      tank_level: "{{ states('sensor.side_yard_rw_tank_controller_water_level_percentage')\n
+        \  | float(none) }}\n"
+      last_irrigation: '{{ as_timestamp(states(''input_datetime.last_irrigation''),
+        none) }}
+
+        '
+  - action: weather.get_forecasts
+    target:
+      entity_id: weather.outside_brighton_hourly
+    data:
+      type: hourly
+    response_variable: bom_forecast
+    continue_on_error: true
+  - variables:
+      hourly_forecast: "{% set response = bom_forecast | default({}, true) %} {% set
+        forecast = response.get(\n  'weather.outside_brighton_hourly', {}\n).get('forecast',
+        []) %} {% set ns = namespace(items=[]) %} {% set start = as_timestamp(now())
+        %} {% set end = start + 86400 %} {% for item in forecast %}\n  {% set dt =
+        as_datetime(item.datetime, none) %}\n  {% if dt is not none %}\n    {% if
+        dt.tzinfo is none %}\n      {% set dt = dt.replace(tzinfo=now().tzinfo) %}\n
+        \   {% endif %}\n    {% set ts = as_timestamp(dt) %}\n    {% if start <= ts
+        < end %}\n      {% set ns.items = ns.items + [item] %}\n    {% endif %}\n
+        \ {% endif %}\n{% endfor %} {{ ns.items }}\n"
+  - variables:
+      hourly_rain_valid: "{{ hourly_forecast | count >= 24\n   and hourly_forecast\n
+        \    | selectattr('precipitation', 'defined')\n     | map(attribute='precipitation')\n
+        \    | select('number')\n     | list | count >= 24 }}\n"
+      hourly_temp_valid: "{{ hourly_forecast | count >= 24\n   and hourly_forecast\n
+        \    | selectattr('temperature', 'defined')\n     | map(attribute='temperature')\n
+        \    | select('number')\n     | list | count >= 24 }}\n"
+  - variables:
+      forecast_rain: "{% if hourly_rain_valid %}\n  {{ hourly_forecast\n     | map(attribute='precipitation')\n
+        \    | sum | round(2) }}\n{% else %}\n  {{ states('sensor.outside_brighton_rain_amount_max_1')\n
+        \    | float(none) }}\n{% endif %}\n"
+      forecast_max_temp: "{% if hourly_temp_valid %}\n  {{ hourly_forecast\n     |
+        map(attribute='temperature')\n     | max }}\n{% else %}\n  {{ states('sensor.outside_brighton_temp_max_1')\n
+        \    | float(none) }}\n{% endif %}\n"
+      forecast_rain_source: "{% if hourly_rain_valid %}\n  BOM hourly\n{% elif is_number(states(\n
+        \ 'sensor.outside_brighton_rain_amount_max_1')) %}\n  BOM daily\n{% else %}\n
+        \ Unavailable\n{% endif %}\n"
+      forecast_temp_source: "{% if hourly_temp_valid %}\n  BOM hourly\n{% elif is_number(states(\n
+        \ 'sensor.outside_brighton_temp_max_1')) %}\n  BOM daily\n{% else %}\n  Unavailable\n{%
+        endif %}\n"
+  - variables:
+      season: "{% if current_month in [12, 1, 2] %}\n  Summer\n{% elif current_month
+        in [3, 4, 5] %}\n  Autumn\n{% elif current_month in [6, 7, 8] %}\n  Winter\n{%
+        else %}\n  Spring\n{% endif %}\n"
+      hot_weather: "{{ (actual_max_temp is not none\n    and actual_max_temp > hot_weather_threshold)\n
+        \  or\n   (forecast_max_temp is not none\n    and forecast_max_temp > hot_weather_threshold)
+        }}\n"
+  - variables:
+      irrigation_interval: "{% if hot_weather %}\n  {{ hot_weather_interval }}\n{%
+        elif season == 'Summer' %}\n  {{ summer_interval }}\n{% elif season == 'Autumn'
+        %}\n  {{ autumn_interval }}\n{% elif season == 'Winter' %}\n  {{ winter_interval
+        }}\n{% else %}\n  {{ spring_interval }}\n{% endif %}\n"
+      days_since_irrigation: "{% if last_irrigation is not none %}\n  {{ (now().date()
+        -\n      as_local(as_datetime(last_irrigation)).date()).days }}\n{% else %}\n
+        \ {{ none }}\n{% endif %}\n"
+  - variables:
+      actual_rain: "{% if irrigation_interval == 1 %}\n  {{ rain_24h }}\n{% elif irrigation_interval
+        == 2 %}\n  {{ rain_48h }}\n{% else %}\n  {{ rain_72h }}\n{% endif %}\n"
+      irrigation_due: "{{ days_since_irrigation is not none\n   and days_since_irrigation
+        >= irrigation_interval }}\n"
+  - variables:
+      volume_after_actual_rain: "{% if actual_rain is none %}\n  0\n{% elif actual_rain
+        >= actual_rain_high %}\n  0\n{% elif actual_rain >= actual_rain_medium %}\n
+        \ {{ standard_volume * 0.5 }}\n{% elif actual_rain >= actual_rain_low %}\n
+        \ {{ standard_volume * 0.75 }}\n{% else %}\n  {{ standard_volume }}\n{% endif
+        %}\n"
+  - variables:
+      forecast_multiplier: "{% if forecast_rain is none %}\n  1\n{% elif forecast_rain
+        >= forecast_rain_high %}\n  0\n{% elif forecast_rain >= forecast_rain_medium
+        %}\n  0.5\n{% elif forecast_rain >= forecast_rain_low %}\n  0.75\n{% else
+        %}\n  1\n{% endif %}\n"
+  - variables:
+      target_volume: "{{ (volume_after_actual_rain * forecast_multiplier)\n   | round(0)
+        | int }}\n"
+      water_source: "{% if tank_level is not none\n      and tank_minimum_level <
+        tank_level <= 100 %}\n  recycled\n{% else %}\n  potable\n{% endif %}\n"
+      tank_status: "{% if tank_level is none\n      or tank_level < 0\n      or tank_level
+        > 100 %}\n  Tank level sensor unavailable or invalid\n{% elif tank_level <=
+        tank_minimum_level %}\n  Insufficient recycled water\n{% else %}\n  Recycled
+        water available\n{% endif %}\n"
+  - variables:
+      potable_duration: "{{ [potable_max_duration,\n    (target_volume * 60 / potable_flow_rate)\n
+        \   | round(0) | int] | min }}\n"
+      weather_should_irrigate: '{{ irrigation_due and target_volume > 0 }}
+
+        '
+      weather_decision_reason: "{% if last_irrigation is none %}\n  Last irrigation
+        date unavailable\n{% elif not irrigation_due %}\n  Irrigation not yet due\n{%
+        elif actual_rain is none %}\n  Actual rainfall data unavailable\n{% elif actual_rain
+        >= actual_rain_high %}\n  Sufficient actual rainfall\n{% elif forecast_multiplier
+        == 0 %}\n  Sufficient rainfall forecast\n{% else %}\n  Irrigation required\n{%
+        endif %}\n"
+  - variables:
+      soil_moisture_valid: '{{ soil_moisture is not none and 0 <= soil_moisture <=
+        100 }}
+
+        '
+  - variables:
+      soil_moisture_override: "{{ weather_should_irrigate and soil_moisture_valid\n
+        \  and soil_moisture > soil_moisture_skip_threshold }}\n"
+  - variables:
+      should_irrigate: '{{ weather_should_irrigate and not soil_moisture_override
+        }}
+
+        '
+      decision_reason: '{{ ''Wet soil'' if soil_moisture_override else weather_decision_reason
+        }}
+
+        '
+  - variables:
+      safety_blocked: '{{ not is_state(''input_boolean.irrigation_safety_lockout'',
+        ''off'') }}'
+      safety_lockout_state: '{{ states(''input_boolean.irrigation_safety_lockout'')
+        }}'
+  - variables:
+      report_title: "{% if should_irrigate and safety_blocked %}\n  WARNING - Irrigation
+        Blocked by Safety Lockout\n{% else %}\n  Irrigation - {{ 'DRY RUN' if dry_run
+        else 'Decision' }}\n{% endif %}\n"
+      report_message: 'Decision: {{ ''BLOCKED'' if should_irrigate and safety_blocked
+        else (''WATER'' if should_irrigate else ''SKIP'') }}
+
+        Safety lockout: {{ safety_lockout_state }}
+
+        {% if should_irrigate and safety_blocked %}
+
+        WARNING: Plants require {{ target_volume }} L of water. Automated irrigation
+        is prohibited because the safety lockout is active or its state cannot be
+        verified. No watering will be initiated by this run. Operator investigation
+        and manual watering may be required.
+
+        {% endif %}
+
+        Reason: {{ decision_reason }}
+
+        Soil moisture: {{ (soil_moisture | string ~ ''%'') if soil_moisture_valid
+        else ''Unavailable or invalid'' }}
+
+        Soil moisture skip threshold: {{ soil_moisture_skip_threshold }}% (strictly
+        above)
+
+        Weather-based recommendation: {{ ''WATER'' if weather_should_irrigate else
+        ''SKIP'' }}
+
+        Weather-based reason: {{ weather_decision_reason }}
+
+        Weather-based target: {{ target_volume if weather_should_irrigate else 0 }}
+        L
+
+        Soil moisture override: {{ ''Applied'' if soil_moisture_override else (''Not
+        applied'' if soil_moisture_valid else ''Ignored - invalid or unavailable'')
+        }}
+
+        Final irrigation volume (before safety lockout and dry run): {{ target_volume
+        if should_irrigate else 0 }} L
+
+        Potential water savings from moisture override: {{ target_volume if soil_moisture_override
+        else 0 }} L
+
+
+        Season: {{ season }}
+
+        Hot weather: {{ ''Yes'' if hot_weather else ''No'' }}
+
+        Irrigation interval: {{ irrigation_interval }} day(s)
+
+        Days since last irrigation: {{ days_since_irrigation | round(2) if days_since_irrigation
+        is not none else ''Unavailable'' }}
+
+
+        Actual weather:
+
+        Maximum temperature: {{ actual_max_temp }} °C
+
+        Rainfall 24h: {{ rain_24h }} mm
+
+        Rainfall 48h: {{ rain_48h }} mm
+
+        Rainfall 72h: {{ rain_72h }} mm
+
+        Applicable rainfall: {{ actual_rain }} mm
+
+
+        Forecast weather:
+
+        Expected Maximum temperature: {{ forecast_max_temp }} °C
+
+        Temperature source: {{ forecast_temp_source }}
+
+        Expected rainfall: {{ forecast_rain }} mm
+
+        Rainfall source: {{ forecast_rain_source }}
+
+
+        Irrigation calculation:
+
+        Standard volume: {{ standard_volume }} L
+
+        After actual rainfall: {{ volume_after_actual_rain }} L
+
+        Forecast multiplier: {{ forecast_multiplier }}
+
+        Calculated target: {{ target_volume }} L
+
+        Required volume: {{ target_volume if should_irrigate else 0 }} L
+
+        Scheduled volume: {{ target_volume if should_irrigate and not safety_blocked
+        and not dry_run else 0 }} L
+
+
+        Water source: {{ water_source }}
+
+        Tank level: {{ tank_level }} %
+
+        Tank status: {{ tank_status }}
+
+        {% if water_source == ''potable'' and should_irrigate %}
+
+        Potable duration: {{ potable_duration }} seconds
+
+        {% endif %}
+
+        {% if dry_run %}
+
+
+        DRY RUN - No valves operated.
+
+        {% endif %}
+
+        '
+  - action: notify.notify
+    continue_on_error: true
+    data:
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: persistent_notification.create
+    continue_on_error: true
+    data:
+      notification_id: irrigation_decision
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: smtp.send_message
+    continue_on_error: true
+    target:
+      entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+    data:
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - if:
+    - condition: template
+      value_template: "{{ should_irrigate and not dry_run and not safety_blocked\n
+        \  and is_state('input_boolean.irrigation_safety_lockout', 'off') }}\n"
+    then:
+    - action: script.irrigation_execute
+      data:
+        water_source: '{{ water_source }}'
+        target_volume: '{{ target_volume }}'
+  mode: single
+- id: '1797223970612'
+  alias: Irrigation - Safety Monitor
+  description: 'Independently monitors irrigation system faults and initiates the
+    appropriate emergency response.
+
+    '
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.rw_tank_controller_recycled_water_watchdog_tripped
+    to: 'on'
+    id: rw_watchdog
+  - trigger: state
+    entity_id: binary_sensor.rw_tank_controller_recycled_unexpected_flow
+    to: 'on'
+    id: rw_unexpected_flow
+  - trigger: state
+    entity_id: binary_sensor.rw_tank_controller_recycled_insufficient_flow
+    to: 'on'
+    id: rw_insufficient_flow
+  - trigger: state
+    entity_id: binary_sensor.rw_tank_controller_recycled_valve_closed
+    from: 'off'
+    to: unavailable
+    for:
+      seconds: 30
+    id: rw_controller_unavailable
+  conditions: []
+  actions:
+  - variables:
+      fault_reason: "{% set reasons = {\n  'rw_watchdog': 'Recycled water safety watchdog
+        expired',\n  'rw_unexpected_flow': 'Water flow detected while the recycled
+        water valve is closed',\n  'rw_insufficient_flow': 'Insufficient or invalid
+        water flow while the recycled water valve is open',\n   'rw_controller_unavailable':
+        'RW controller lost connectivity while the valve was not confirmed closed'\n}
+        %} {{ reasons.get(trigger.id, 'Unknown irrigation safety fault') }}"
+  - action: script.irrigation_emergency_response
+    data:
+      water_source: recycled
+      fault_reason: '{{ fault_reason }}'
+  mode: queued
+  max: 20
