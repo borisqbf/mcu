@@ -1,6 +1,5 @@
 #include "RenogyController.h"
 #include "LCDReporter.h"
-#include "StatusLEDManager.h"
 #include "SDLogger.h"
 #include <Arduino.h>
 
@@ -59,15 +58,12 @@ RenogyInfo RenogyController::GetInfo() {
 
 
 bool RenogyController::Poll() {
-    bool infoOk = ReadInfoRegisters();
-    vTaskDelay(pdMS_TO_TICKS(100)); // Short gap between reads
-    bool dataOk = ReadDataRegisters();
-    bool success = infoOk && dataOk;
+    const bool success = ReadDataRegisters();
     if (success) {
-        StatusLEDManager::GetInstance()->SetCommsSuccess(true);
-    } else {
-        StatusLEDManager::GetInstance()->SetCommsSuccess(false);
-        StatusLEDManager::GetInstance()->SetError(true);
+        if (!infoRead) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            infoRead = ReadInfoRegisters();
+        }
     }
     return success;
 }
@@ -88,7 +84,6 @@ void RenogyController::HandleModbusError(uint8_t errorCode)
     }
     Serial.printf("Modbus Error: %s (0x%02X)\n", errorStr, errorCode);
     LCDReporter::GetInstance()->ShowError(errorStr);
-    StatusLEDManager::GetInstance()->SetError(true);
     SDLogger::GetInstance()->LogError((String("Modbus: ") + errorStr).c_str());
 }
 

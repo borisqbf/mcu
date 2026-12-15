@@ -34,6 +34,7 @@ private:
     uint32_t Combined(uint16_t low, uint16_t high);
    
     RenogyInfo renogyInfo;
+    bool infoRead = false;
     RenogyData renogyData;
     ModbusMaster node;
     

@@ -13,14 +13,14 @@ const uint8_t RELAY_PIN = 25;          // Output: Power Relay (HIGH = Solar, LOW
 const uint8_t SOLAR_MODE_LED_PIN = 26; // Output: LED for Solar mode
 
 // --- User Controls ---
-const uint8_t TOGGLE_PIN = 34;         // Input: Button to toggle mode (Input-only pin, external pullup)
+const uint8_t TOGGLE_PIN = 34;         // External pull-up to 3.3 V, button to GND (toggles on release)
 const uint8_t MANUAL_PIN = 32;         // Input: Auto/Manual Switch (Internal Pulldown, HIGH = Manual)
-const uint8_t DEBUG_PIN  = 35;         // Input: HIGH = Emulator/Mock Mode, LOW = Hardware Modbus
+const uint8_t DEBUG_PIN  = 35;         // External pull-down to GND, switch to 3.3 V for emulator mode
 
 // --- Status LEDs ---
-const uint8_t RED_LED_PIN   = 27;      // Output: System Error (Active HIGH)
-const uint8_t GREEN_LED_PIN = 33;      // Output: Last Comms OK (Active HIGH)
-const uint8_t BLUE_LED_PIN  = 4;       // Output: WiFi Status (Blink = Connecting, ON = Connected)
+const uint8_t RED_LED_PIN   = 27;      // Output: Invalid or failed Renogy reading (Active HIGH)
+const uint8_t GREEN_LED_PIN = 33;      // Output: Valid Renogy reading (Active HIGH)
+const uint8_t BLUE_LED_PIN  = 4;       // Output: Slow blink = no WiFi, fast blink = MQTT fault, solid = WiFi connected
 
 // --- SD Card (VSPI Bus) ---
 const uint8_t SD_SCK_PIN  = 18;
@@ -51,6 +51,7 @@ const char* const DEFAULT_MQTT_PASS = "mqttReward00";
 
 // --- Periodicities (milliseconds) ---
 const int MODBUS_POLLING_PERIOD = 30000; // 30 seconds
+constexpr unsigned int RENOGY_FAILURES_BEFORE_GRID = 3;
 const int MQTT_SENDING_PERIOD   = 180000; // 3 minutes
 
 #endif

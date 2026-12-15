@@ -1,0 +1,76 @@
+alias: Irrigation - Emergency Response
+description: >
+  Stops the affected water source, activates the HA safety lockout and sends
+  critical fault notifications.
+mode: queued
+max: 20
+fields:
+  water_source:
+    name: Water source
+    description: Water source affected by the fault
+    required: true
+    selector:
+      select:
+        options:
+          - recycled
+          - potable
+          - both
+  fault_reason:
+    name: Fault reason
+    description: Description of the detected failure
+    required: true
+    selector:
+      text: null
+sequence:
+  - variables:
+      report_title: CRITICAL - Irrigation Safety Fault
+      report_message: |-
+        Irrigation safety fault detected.
+
+        Time: {{ now().strftime('%d/%m/%Y %H:%M:%S') }}
+        Affected water source: {{ water_source }}
+        Fault: {{ fault_reason }}
+
+        Emergency shutdown requested.
+        HA irrigation safety lockout activated.
+
+        Physical valve closure is not yet confirmed.
+        Operator investigation and manual reset required.
+  - action: input_boolean.turn_on
+    target:
+      entity_id: input_boolean.irrigation_safety_lockout
+    continue_on_error: true
+  - parallel:
+      - sequence:
+          - condition: template
+            value_template: |
+              {{ water_source in ['recycled', 'both'] }}
+          - action: cover.close_cover
+            target:
+              entity_id: cover.rw_tank_controller_recycled_water_valve
+            continue_on_error: true
+      - sequence:
+          - condition: template
+            value_template: |
+              {{ water_source in ['potable', 'both'] }}
+          - action: switch.turn_off
+            target:
+              entity_id: switch.smart_sprinkler_timer_1b0094afd360_watering
+            continue_on_error: true
+      - action: persistent_notification.create
+        data:
+          title: '{{ report_title }}'
+          message: '{{ report_message }}'
+        continue_on_error: true
+      - action: notify.notify
+        data:
+          title: '{{ report_title }}'
+          message: '{{ report_message }}'
+        continue_on_error: true
+      - action: smtp.send_message
+        target:
+          entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+        data:
+          title: '{{ report_title }}'
+          message: '{{ report_message }}'
+        continue_on_error: true

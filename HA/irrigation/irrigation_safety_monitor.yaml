@@ -1,0 +1,40 @@
+alias: Irrigation - Safety Monitor
+description: >
+  Independently monitors irrigation system faults and initiates the appropriate
+  emergency response.
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.rw_tank_controller_recycled_water_watchdog_tripped
+    to: 'on'
+    id: rw_watchdog
+  - trigger: state
+    entity_id: binary_sensor.rw_tank_controller_recycled_unexpected_flow
+    to: 'on'
+    id: rw_unexpected_flow
+  - trigger: state
+    entity_id: binary_sensor.rw_tank_controller_recycled_insufficient_flow
+    to: 'on'
+    id: rw_insufficient_flow
+  - trigger: state
+    entity_id: binary_sensor.rw_tank_controller_recycled_valve_closed
+    from: 'off'
+    to: unavailable
+    for:
+      seconds: 30
+    id: rw_controller_unavailable
+conditions: []
+actions:
+  - variables:
+      fault_reason: |-
+        {% set reasons = {
+          'rw_watchdog': 'Recycled water safety watchdog expired',
+          'rw_unexpected_flow': 'Water flow detected while the recycled water valve is closed',
+          'rw_insufficient_flow': 'Insufficient or invalid water flow while the recycled water valve is open',
+           'rw_controller_unavailable': 'RW controller lost connectivity while the valve was not confirmed closed'
+        } %} {{ reasons.get(trigger.id, 'Unknown irrigation safety fault') }}
+  - action: script.irrigation_emergency_response
+    data:
+      water_source: recycled
+      fault_reason: '{{ fault_reason }}'
+mode: queued
+max: 20

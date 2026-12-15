@@ -1,11 +1,22 @@
 #include "SystemManager.h"
 #include "SettingsManager.h"
-#include "LCDReporter.h"
 #include "IRenogyController.h"
 #include "RenogyMockController.h"
 #include "SDLogger.h"
 #include <Arduino.h>
+#include <algorithm>
+#include <cerrno>
+#include <cstdlib>
 #include <time.h>
+
+static bool ParseThreshold(String input, float& value) {
+    input.trim();
+    const char* start = input.c_str();
+    char* end = nullptr;
+    errno = 0;
+    value = std::strtof(start, &end);
+    return end != start && *end == '\0' && errno == 0;
+}
 
 SystemManager* SystemManager::GetInstance() {
     static SystemManager theInstance;
@@ -14,49 +25,49 @@ SystemManager* SystemManager::GetInstance() {
 
 SystemManager::SystemManager() : server(80) {}
 
-void SystemManager::Begin() {
-    LCDReporter::GetInstance()->ShowStatus("WiFi Config...");
-    
-    wm.setSTAStaticIPConfig(IPAddress(0,0,0,0), IPAddress(0,0,0,0), IPAddress(0,0,0,0));
-    
-    wm.setConfigPortalTimeout(180);
-    if (!wm.autoConnect("SolarController-AP")) {
-        Serial.println("Failed to connect and hit timeout");
-        ESP.restart();
-    }
-    
-    Serial.println("WiFi Connected");
-    LCDReporter::GetInstance()->ShowStatus("WiFi Connected", WiFi.localIP().toString().c_str());
-    
-    SetDateTime();
+constexpr unsigned long SystemManager::MaxWiFiRetry;
 
-    SetupWebServer();
-    server.begin();
-    
-    ArduinoOTA.setHostname("SolarController");
-    ArduinoOTA.begin();
+void SystemManager::Begin() {
+    wm.setSTAStaticIPConfig(IPAddress(0,0,0,0), IPAddress(0,0,0,0), IPAddress(0,0,0,0));
+    wm.setConnectTimeout(15);
+    wm.setConfigPortalTimeout(180);
+    wm.setWiFiAutoReconnect(false);
 }
 
-void SystemManager::SetDateTime() {
-    // AEST-10AEDT,M10.1.0,M4.1.0/3 (Melbourne timezone rules)
+void SystemManager::StartNetworkServices() {
     configTzTime("AEST-10AEDT,M10.1.0,M4.1.0/3", "pool.ntp.org", "time.nist.gov");
-    Serial.print("Waiting for NTP time sync: ");
-    time_t now = time(nullptr);
-    int retries = 0;
-    while (now < 8 * 3600 * 2 && retries < 50) {
-        delay(200);
-        Serial.print(".");
-        now = time(nullptr);
-        retries++;
-    }
-    Serial.println();
-    struct tm timeinfo;
-    gmtime_r(&now, &timeinfo);
-    Serial.printf("Time synced successfully.\n");
-    SDLogger::GetInstance()->LogInfo("NTP time synchronized successfully.");
+    SetupWebServer();
+    server.begin();
+    ArduinoOTA.setHostname("SolarController");
+    ArduinoOTA.begin();
+    networkServicesStarted = true;
+    SDLogger::GetInstance()->LogInfo("[TaskSystem] WiFi connected & Web/OTA active.");
 }
 
 void SystemManager::Process() {
+    if (WiFi.status() != WL_CONNECTED) {
+        if (wifiWasConnected) {
+            wifiWasConnected = false;
+            wifiRetryDelay = 0;
+        }
+        if (millis() - lastWiFiAttempt >= wifiRetryDelay) {
+            if (!wifiAttempted || !wm.getWiFiIsSaved()) {
+                wm.autoConnect("SolarController-AP");
+            } else {
+                WiFi.begin();
+            }
+            if (wifiRetryDelay == 0 && WiFi.status() != WL_CONNECTED) {
+                SDLogger::GetInstance()->LogInfo("[TaskSystem] WiFi unavailable; continuing offline.");
+            }
+            wifiAttempted = true;
+            lastWiFiAttempt = millis();
+            wifiRetryDelay = wifiRetryDelay == 0 ? InitialWiFiRetry
+                : std::min(wifiRetryDelay * 2, MaxWiFiRetry);
+        }
+        if (WiFi.status() != WL_CONNECTED) return;
+    }
+    wifiWasConnected = true;
+    if (!networkServicesStarted) StartNetworkServices();
     server.handleClient();
     ArduinoOTA.handle();
 }
@@ -85,8 +96,12 @@ void SystemManager::HandleRoot() {
     html += "<p>Charging Current: " + String(data.batteryChargingCurrent) + "A</p>";
     html += "<hr><h2>Settings</h2>";
     html += "<form action=\"/save\" method=\"POST\">";
-    html += "On-Grid Threshold (V): <input type=\"text\" name=\"onGrid\" value=\"" + String(settings->GetOnGridThreshold()) + "\"><br>";
-    html += "On-Solar Threshold (V): <input type=\"text\" name=\"onSolar\" value=\"" + String(settings->GetOnSolarThreshold()) + "\"><br>";
+    const VoltageThresholds thresholds = settings->GetVoltageThresholds();
+    char onGrid[24], onSolar[24];
+    snprintf(onGrid, sizeof(onGrid), "%.9g", thresholds.onGrid);
+    snprintf(onSolar, sizeof(onSolar), "%.9g", thresholds.onSolar);
+    html += String("On-Grid Threshold (V): <input type=\"number\" step=\"any\" required name=\"onGrid\" value=\"") + onGrid + "\"><br>";
+    html += String("On-Solar Threshold (V): <input type=\"number\" step=\"any\" required name=\"onSolar\" value=\"") + onSolar + "\"><br>";
     html += "MQTT Server: <input type=\"text\" name=\"mqttSrv\" value=\"" + settings->GetMqttServer() + "\"><br>";
     html += "MQTT Port: <input type=\"text\" name=\"mqttPort\" value=\"" + String(settings->GetMqttPort()) + "\"><br>";
     html += "MQTT User: <input type=\"text\" name=\"mqttUser\" value=\"" + settings->GetMqttUser() + "\"><br>";
@@ -99,8 +114,21 @@ void SystemManager::HandleRoot() {
 
 void SystemManager::HandleSave() {
     SettingsManager* settings = SettingsManager::GetInstance();
-    if (server.hasArg("onGrid")) settings->SetOnGridThreshold(server.arg("onGrid").toFloat());
-    if (server.hasArg("onSolar")) settings->SetOnSolarThreshold(server.arg("onSolar").toFloat());
+    const bool hasGrid = server.hasArg("onGrid");
+    const bool hasSolar = server.hasArg("onSolar");
+    if (hasGrid || hasSolar) {
+        VoltageThresholds thresholds = settings->GetVoltageThresholds();
+        if ((hasGrid && !ParseThreshold(server.arg("onGrid"), thresholds.onGrid)) ||
+            (hasSolar && !ParseThreshold(server.arg("onSolar"), thresholds.onSolar)) ||
+            !thresholds.IsValid()) {
+            server.send(400, "text/html", "Enter two valid voltages. The on-grid threshold must be lower than the on-solar threshold. <a href=\"/\">Back</a>");
+            return;
+        }
+        if (!settings->SetVoltageThresholds(thresholds)) {
+            server.send(500, "text/html", "Unable to save voltage thresholds. <a href=\"/\">Back</a>");
+            return;
+        }
+    }
     if (server.hasArg("mqttSrv")) settings->SetMqttServer(server.arg("mqttSrv"));
     if (server.hasArg("mqttPort")) settings->SetMqttPort(server.arg("mqttPort").toInt());
     if (server.hasArg("mqttUser")) settings->SetMqttUser(server.arg("mqttUser"));

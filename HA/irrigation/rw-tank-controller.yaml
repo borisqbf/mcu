@@ -1,0 +1,1110 @@
+# Board: ESP32 DevKit V1 (Espressif)
+# Definition: definitions/boards/esp32-devkit-v1/manifest.yaml
+
+substitutions:
+  recycled_valve_installed: "true"
+  potable_valve_installed: "false"
+
+esphome:
+  name: rw-tank-controller
+  friendly_name: RW Tank Controller
+  
+  on_boot:
+    priority: 600
+    then:
+      # Immediately disable the motor driver.
+      - output.turn_off: valve_stby
+      - output.turn_off: recycled_valve_ain1
+      - output.turn_off: recycled_valve_ain2
+      - output.turn_off: potable_valve_bin1
+      - output.turn_off: potable_valve_bin2
+
+      # Reset remembered movement states after reboot.
+      - globals.set:
+          id: recycled_valve_direction
+          value: '0'
+      - globals.set:
+          id: potable_valve_direction
+          value: '0'
+
+      # Allow GPIOs and limit switches to initialise.
+      - delay: 1s
+
+      # Start the sequential closing procedure.
+      - script.execute: close_valves_on_boot
+
+esp32:
+  variant: esp32
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+
+
+# =========================================================
+# PERSISTENT VALVE DIRECTION
+# =========================================================
+
+globals:
+  # Persistent bitmask: RW leak=1, RW no flow=2, potable leak=4,
+  # potable no flow=8, both open=16.
+  - id: flow_faults
+    type: int
+    restore_value: true
+    initial_value: '0'
+
+  # 0 = Unknown
+  # 1 = Opening
+  # 2 = Closing
+
+  - id: recycled_watchdog_tripped
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
+  - id: recycled_valve_direction
+    type: int
+    restore_value: true
+    initial_value: '0'
+
+  - id: potable_watchdog_tripped
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
+  - id: potable_valve_direction
+    type: int
+    restore_value: true
+    initial_value: '0'
+
+
+# =========================================================
+# LOCAL WATER SAFETY SETTINGS (persisted in flash)
+# =========================================================
+
+number:
+  - platform: template
+    name: "Minimum Flow Threshold"
+    id: minimum_flow_threshold
+    unit_of_measurement: "L/min"
+    entity_category: config
+    min_value: 0.1
+    max_value: 5
+    step: 0.1
+    initial_value: 0.5
+    restore_value: true
+    optimistic: true
+    mode: box
+
+  - platform: template
+    name: "Unexpected Flow Detection Delay"
+    id: unexpected_flow_delay
+    unit_of_measurement: "s"
+    entity_category: config
+    min_value: 10
+    max_value: 120
+    step: 1
+    initial_value: 30
+    restore_value: true
+    optimistic: true
+    mode: box
+
+  - platform: template
+    name: "Insufficient Flow Detection Delay"
+    id: insufficient_flow_delay
+    unit_of_measurement: "s"
+    entity_category: config
+    min_value: 10
+    max_value: 180
+    step: 1
+    initial_value: 60
+    restore_value: true
+    optimistic: true
+    mode: box
+
+
+  - platform: template
+    name: "Recycled Water Safety Timeout"
+    id: recycled_water_safety_timeout
+    unit_of_measurement: "min"
+    entity_category: config
+    min_value: 1
+    max_value: 120
+    step: 1
+    initial_value: 30
+    restore_value: true
+    optimistic: true
+    mode: box
+
+  - platform: template
+    name: "Potable Water Safety Timeout"
+    id: potable_water_safety_timeout
+    unit_of_measurement: "min"
+    entity_category: config
+    min_value: 1
+    max_value: 60
+    step: 1
+    initial_value: 15
+    restore_value: true
+    optimistic: true
+    mode: box
+
+# =========================================================
+# MOTOR DRIVER OUTPUTS - TB6612
+# =========================================================
+
+output:
+
+  # Shared standby
+  - platform: gpio
+    pin: GPIO4
+    id: valve_stby
+
+  # Recycled water valve
+  - platform: gpio
+    pin: GPIO18
+    id: recycled_valve_ain1
+
+  - platform: gpio
+    pin: GPIO5
+    id: recycled_valve_ain2
+
+  # Potable water valve
+  - platform: gpio
+    pin: GPIO16
+    id: potable_valve_bin1
+
+  - platform: gpio
+    pin: GPIO17
+    id: potable_valve_bin2
+
+
+button:
+  - platform: template
+    name: "Reset Flow Safety Lockout"
+    entity_category: config
+    on_press:
+      - lambda: |-
+          id(flow_faults) = 0;
+          ESP_LOGW("flow_safety", "Operator reset flow safety lockout; monitoring remains active");
+
+  - platform: restart
+    name: "Restart Controller"
+    id: restart_controller
+    entity_category: config
+
+# =========================================================
+# BINARY SENSORS
+# =========================================================
+
+binary_sensor:
+  - platform: template
+    name: "Flow Safety Lockout"
+    device_class: problem
+    lambda: 'return id(flow_faults) != 0;'
+
+  - platform: template
+    name: "Recycled Unexpected Flow"
+    device_class: problem
+    lambda: 'return (id(flow_faults) & 1) != 0;'
+
+  - platform: template
+    name: "Recycled Insufficient Flow"
+    device_class: problem
+    lambda: 'return (id(flow_faults) & 2) != 0;'
+
+  - platform: template
+    name: "Potable Unexpected Flow"
+    device_class: problem
+    lambda: 'return (id(flow_faults) & 4) != 0;'
+
+  - platform: template
+    name: "Potable Insufficient Flow"
+    device_class: problem
+    lambda: 'return (id(flow_faults) & 8) != 0;'
+
+  - platform: template
+    name: "Both Valves Open Fault"
+    device_class: problem
+    lambda: 'return (id(flow_faults) & 16) != 0;'
+
+
+  - platform: template
+    name: "Potable Water Watchdog Tripped"
+    id: potable_watchdog_alarm
+    device_class: problem
+    lambda: |-
+      return id(potable_watchdog_tripped);
+
+  - platform: template
+    name: "Recycled Water Watchdog Tripped"
+    id: recycled_watchdog_alarm
+    device_class: problem
+    lambda: |-
+      return id(recycled_watchdog_tripped);
+
+
+  # -------------------------------------------------------
+  # WATER LEVEL INPUTS
+  # -------------------------------------------------------
+
+  # GPIO34: HIGH = critical
+  - platform: gpio
+    pin:
+      number: GPIO35
+      mode:
+        input: true
+    name: "Water Level Critical"
+    id: water_level_critical
+    device_class: problem
+
+  # GPIO35: HIGH = low
+  - platform: gpio
+    pin:
+      number: GPIO34
+      mode:
+        input: true
+    name: "Water Level Low"
+    id: water_level_low
+    device_class: problem
+
+  # GPIO25: LOW = high level
+  - platform: gpio
+    pin:
+      number: GPIO33
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    name: "Water Level High"
+    id: water_level_high
+    device_class: problem
+
+  # GPIO33: LOW = overflow
+  - platform: gpio
+    pin:
+      number: GPIO25
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    name: "Water Level Overflow"
+    id: water_level_overflow
+    device_class: problem
+
+
+  # -------------------------------------------------------
+  # RECYCLED WATER VALVE LIMIT SWITCHES
+  # Active LOW, inverted to make ON = active
+  # 50 ms mechanical contact debounce
+  # -------------------------------------------------------
+
+  # GPIO19: Recycled OPEN
+  - platform: gpio
+    pin:
+      number: GPIO19
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    name: "Recycled Valve Open"
+    id: recycled_valve_open
+    filters:
+      - delayed_on: 50ms
+      - delayed_off: 50ms
+
+    on_press:
+      - if:
+          condition:
+            lambda: 'return ${recycled_valve_installed};'
+          then:
+            - script.stop: recycled_valve_timeout
+            - output.turn_off: recycled_valve_ain1
+            - output.turn_off: recycled_valve_ain2
+            - if:
+                condition:
+                  lambda: 'return id(potable_valve_direction) == 0;'
+                then:
+                  - output.turn_off: valve_stby
+            - globals.set:
+                id: recycled_valve_direction
+                value: '0'
+
+
+  # GPIO22: Recycled CLOSED
+  - platform: gpio
+    pin:
+      number: GPIO22
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    name: "Recycled Valve Closed"
+    id: recycled_valve_closed
+    filters:
+      - delayed_on: 50ms
+      - delayed_off: 50ms
+
+    on_press:
+      - if:
+          condition:
+            lambda: 'return ${recycled_valve_installed};'
+          then:
+            - script.stop: recycled_water_watchdog
+            - script.stop: recycled_valve_timeout
+            - output.turn_off: recycled_valve_ain1
+            - output.turn_off: recycled_valve_ain2
+            - if:
+                condition:
+                  lambda: 'return id(potable_valve_direction) == 0;'
+                then:
+                  - output.turn_off: valve_stby
+            - globals.set:
+                id: recycled_valve_direction
+                value: '0'
+
+
+
+  # -------------------------------------------------------
+  # POTABLE WATER VALVE LIMIT SWITCHES
+  # -------------------------------------------------------
+
+  # GPIO21: Potable OPEN
+  - platform: gpio
+    pin:
+      number: GPIO21
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    name: "Potable Valve Open"
+    id: potable_valve_open
+    filters:
+      - delayed_on: 50ms
+      - delayed_off: 50ms
+
+    on_press:
+      - if:
+          condition:
+            lambda: 'return ${potable_valve_installed};'
+          then:
+            - script.stop: potable_valve_timeout
+            - output.turn_off: potable_valve_bin1
+            - output.turn_off: potable_valve_bin2
+            - if:
+                condition:
+                  lambda: 'return id(recycled_valve_direction) == 0;'
+                then:
+                  - output.turn_off: valve_stby
+            - globals.set:
+                id: potable_valve_direction
+                value: '0'
+
+
+  # GPIO23: Potable CLOSED
+  - platform: gpio
+    pin:
+      number: GPIO23
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    name: "Potable Valve Closed"
+    id: potable_valve_closed
+    filters:
+      - delayed_on: 50ms
+      - delayed_off: 50ms
+
+    on_press:
+      - if:
+          condition:
+            lambda: 'return ${potable_valve_installed};'
+          then:
+            - script.stop: potable_water_watchdog
+            - script.stop: potable_valve_timeout
+            - output.turn_off: potable_valve_bin1
+            - output.turn_off: potable_valve_bin2
+            - if:
+                condition:
+                  lambda: 'return id(recycled_valve_direction) == 0;'
+                then:
+                  - output.turn_off: valve_stby
+            - globals.set:
+                id: potable_valve_direction
+                value: '0'
+
+
+
+# =========================================================
+# ANALOGUE WATER LEVEL AND FLOW METERS
+# =========================================================
+
+sensor:
+
+  # -------------------------------------------------------
+  # ANALOGUE WATER LEVEL
+  # GPIO32: 0-3 V
+  # -------------------------------------------------------
+
+  - platform: adc
+    pin: GPIO32
+    name: "Water Level Voltage"
+    id: water_level_voltage
+    attenuation: 12db
+    update_interval: 1s
+    unit_of_measurement: "V"
+    accuracy_decimals: 3
+
+  # Tank level Percentage
+  - platform: template
+    name: "Water Level Percentage"
+    id: water_level_percentage
+    lambda: |-
+      const float voltage = id(water_level_voltage).state;
+        if (!std::isfinite(voltage)) return NAN;
+
+        const float empty_voltage = 1.960f;
+        const float full_voltage = 2.422f;
+        const float percent = 100.0f * (voltage - empty_voltage)
+                              / (full_voltage - empty_voltage);
+        return fminf(100.0f, fmaxf(0.0f, percent));
+    update_interval: 1s
+    unit_of_measurement: "%"
+    accuracy_decimals: 2
+    filters:
+      - sliding_window_moving_average:
+          window_size: 30
+          send_every: 5
+          send_first_at: 1
+      - round:
+          accuracy_decimals: 0
+
+
+  # -------------------------------------------------------
+  # POTABLE WATER FLOW
+  # GPIO27
+  # -------------------------------------------------------
+
+  - platform: pulse_meter
+    pin:
+      number: GPIO27
+      mode:
+        input: true
+        pullup: true
+    name: "Potable Water Flow Rate"
+    id: potable_water_flow_rate
+    unit_of_measurement: "L/min"
+    accuracy_decimals: 2
+    internal_filter: 10ms
+    timeout: 5s
+    filters:
+      - multiply: 0.0030303
+
+    total:
+      name: "Potable Water Dispensed"
+      id: potable_water_total
+      unit_of_measurement: "L"
+      device_class: water
+      accuracy_decimals: 2
+      filters:
+        - multiply: 0.0030303
+
+
+  # -------------------------------------------------------
+  # RECYCLED WATER FLOW
+  # GPIO26
+  # -------------------------------------------------------
+
+  - platform: pulse_meter
+    pin:
+      number: GPIO26
+      mode:
+        input: true
+        pullup: true
+    name: "Recycled Water Flow Rate"
+    id: recycled_water_flow_rate
+    unit_of_measurement: "L/min"
+    accuracy_decimals: 2
+    internal_filter: 10ms
+    timeout: 5s
+    filters:
+      - multiply: 0.0030303
+
+    total:
+      name: "Recycled Water Dispensed"
+      id: recycled_water_total
+      unit_of_measurement: "L"
+      device_class: water
+      accuracy_decimals: 2
+      filters:
+        - multiply: 0.0030303
+
+
+# =========================================================
+# VALVE STATUS TEXT SENSORS
+# =========================================================
+
+text_sensor:
+
+  - platform: template
+    name: "Recycled Valve State"
+    id: recycled_valve_state
+    update_interval: 250ms
+    lambda: |-
+      if (id(recycled_valve_open).state) {
+        return {"Open"};
+      }
+
+      if (id(recycled_valve_closed).state) {
+        return {"Closed"};
+      }
+
+      if (id(recycled_valve_direction) == 1) {
+        return {"Opening"};
+      }
+
+      if (id(recycled_valve_direction) == 2) {
+        return {"Closing"};
+      }
+
+      return {"Unknown"};
+
+  - platform: template
+    name: "Potable Valve State"
+    id: potable_valve_state
+    update_interval: 250ms
+    lambda: |-
+      if (id(potable_valve_open).state) {
+        return {"Open"};
+      }
+
+      if (id(potable_valve_closed).state) {
+        return {"Closed"};
+      }
+
+      if (id(potable_valve_direction) == 1) {
+        return {"Opening"};
+      }
+
+      if (id(potable_valve_direction) == 2) {
+        return {"Closing"};
+      }
+
+      return {"Unknown"};
+
+
+# =========================================================
+# VALVE TIMEOUT SCRIPTS
+# =========================================================
+
+script:
+  - id: flow_safety_close
+    mode: single
+    then:
+      - script.stop: recycled_valve_timeout
+      - script.stop: potable_valve_timeout
+      - output.turn_off: valve_stby
+      - output.turn_off: recycled_valve_ain1
+      - output.turn_off: recycled_valve_ain2
+      - output.turn_off: potable_valve_bin1
+      - output.turn_off: potable_valve_bin2
+      - globals.set:
+          id: recycled_valve_direction
+          value: '0'
+      - globals.set:
+          id: potable_valve_direction
+          value: '0'
+      - script.execute: close_valves_on_boot
+      - script.wait: close_valves_on_boot
+
+
+  - id: recycled_water_watchdog
+    mode: single
+    then:
+      - delay: !lambda |-
+          float minutes = id(recycled_water_safety_timeout).state;
+          if (!std::isfinite(minutes)) minutes = 30.0f;
+          minutes = fminf(120.0f, fmaxf(1.0f, minutes));
+          return static_cast<uint32_t>(minutes * 60000.0f);
+      - if:
+          condition:
+            and:
+              - lambda: 'return ${recycled_valve_installed};'
+              - binary_sensor.is_off: recycled_valve_closed
+          then:
+            - globals.set:
+                id: recycled_watchdog_tripped
+                value: 'true'
+            - logger.log:
+                level: WARN
+                format: "Recycled water safety watchdog expired; closing valve"
+            - cover.close: recycled_water_valve
+            - delay: 31s
+            - if:
+                condition:
+                  binary_sensor.is_off: recycled_valve_closed
+                then:
+                  - logger.log:
+                      level: ERROR
+                      format: "Recycled watchdog: valve closure not confirmed"
+
+  - id: recycled_valve_timeout
+    mode: restart
+    then:
+      - delay: 30s
+      - output.turn_off: recycled_valve_ain1
+      - output.turn_off: recycled_valve_ain2
+      - output.turn_off: valve_stby
+      - globals.set:
+          id: recycled_valve_direction
+          value: '0'
+
+  - id: potable_water_watchdog
+    mode: single
+    then:
+      - delay: !lambda |-
+          float minutes = id(potable_water_safety_timeout).state;
+          if (!std::isfinite(minutes)) minutes = 15.0f;
+          minutes = fminf(60.0f, fmaxf(1.0f, minutes));
+          return static_cast<uint32_t>(minutes * 60000.0f);
+      - if:
+          condition:
+            and:
+              - lambda: 'return ${potable_valve_installed};'
+              - binary_sensor.is_off: potable_valve_closed
+          then:
+            - globals.set:
+                id: potable_watchdog_tripped
+                value: 'true'
+            - logger.log:
+                level: WARN
+                format: "Potable water safety watchdog expired; closing valve"
+            - cover.close: potable_water_valve
+            - delay: 31s
+            - if:
+                condition:
+                  binary_sensor.is_off: potable_valve_closed
+                then:
+                  - logger.log:
+                      level: ERROR
+                      format: "Potable watchdog: valve closure not confirmed"
+
+  - id: potable_valve_timeout
+    mode: restart
+    then:
+      - delay: 30s
+      - output.turn_off: potable_valve_bin1
+      - output.turn_off: potable_valve_bin2
+      - output.turn_off: valve_stby
+      - globals.set:
+          id: potable_valve_direction
+          value: '0'
+
+  # -------------------------------------------------------
+  # AUTOMATIC VALVE CLOSING ON ESP32 BOOT
+  # Sequential operation: recycled first, potable second
+  # -------------------------------------------------------
+
+  - id: close_valves_on_boot
+    mode: single
+    then:
+
+      # ===============================================
+      # RECYCLED WATER VALVE
+      # ===============================================
+
+      - if:
+          condition:
+            and:
+              - lambda: 'return ${recycled_valve_installed};'
+              - binary_sensor.is_off: recycled_valve_closed
+          then:
+            - logger.log: "Boot: Closing recycled water valve"
+
+            - globals.set:
+                id: recycled_valve_direction
+                value: '2'
+
+            - output.turn_on: recycled_valve_ain1
+            - output.turn_off: recycled_valve_ain2
+            - output.turn_on: valve_stby
+
+            # Wait for CLOSED limit, maximum 30 seconds.
+            - wait_until:
+                condition:
+                  binary_sensor.is_on: recycled_valve_closed
+                timeout: 30s
+
+            # Stop the motor regardless of the outcome.
+            - output.turn_off: recycled_valve_ain1
+            - output.turn_off: recycled_valve_ain2
+            - output.turn_off: valve_stby
+
+            # If it did not close, reset state to Unknown.
+            - if:
+                condition:
+                  binary_sensor.is_off: recycled_valve_closed
+                then:
+                  - globals.set:
+                      id: recycled_valve_direction
+                      value: '0'
+                  - logger.log:
+                      level: WARN
+                      format: "Boot: Recycled valve failed to close within 30 seconds"
+
+
+      # ===============================================
+      # POTABLE WATER VALVE
+      # ===============================================
+
+      - if:
+          condition:
+            and:
+              - lambda: 'return ${potable_valve_installed};'
+              - binary_sensor.is_off: potable_valve_closed
+          then:
+            - logger.log: "Boot: Closing potable water valve"
+
+            - globals.set:
+                id: potable_valve_direction
+                value: '2'
+
+            - output.turn_on: potable_valve_bin1
+            - output.turn_off: potable_valve_bin2
+            - output.turn_on: valve_stby
+
+            # Wait for CLOSED limit, maximum 30 seconds.
+            - wait_until:
+                condition:
+                  binary_sensor.is_on: potable_valve_closed
+                timeout: 30s
+
+            # Stop the motor regardless of the outcome.
+            - output.turn_off: potable_valve_bin1
+            - output.turn_off: potable_valve_bin2
+            - output.turn_off: valve_stby
+
+            # If it did not close, reset state to Unknown.
+            - if:
+                condition:
+                  binary_sensor.is_off: potable_valve_closed
+                then:
+                  - globals.set:
+                      id: potable_valve_direction
+                      value: '0'
+                  - logger.log:
+                      level: WARN
+                      format: "Boot: Potable valve failed to close within 30 seconds"
+
+      - logger.log: "Boot: Valve closing sequence completed"
+        
+# =========================================================
+# HOME ASSISTANT VALVE CONTROLS
+# =========================================================
+
+cover:
+
+  # -------------------------------------------------------
+  # RECYCLED WATER VALVE
+  # -------------------------------------------------------
+
+  - platform: template
+    name: "Recycled Water Valve"
+    id: recycled_water_valve
+
+    lambda: |-
+      if (id(recycled_valve_open).state) {
+        return COVER_OPEN;
+      }
+
+      if (id(recycled_valve_closed).state) {
+        return COVER_CLOSED;
+      }
+
+      return {};
+
+    open_action:
+      # Ignore repeated open commands while opening or fully open.
+      - if:
+          condition:
+            and:
+              - lambda: 'return id(flow_faults) == 0 && !id(flow_safety_close).is_running();'
+              - lambda: 'return ${recycled_valve_installed};'
+              - binary_sensor.is_off: recycled_valve_open
+              - lambda: 'return id(recycled_valve_direction) != 1;'
+              - lambda: 'return !${potable_valve_installed} || id(potable_valve_closed).state;'
+              - lambda: 'return !${potable_valve_installed} || id(potable_valve_direction) == 0;'
+              - lambda: 'return !id(close_valves_on_boot).is_running();'
+              - lambda: 'return !id(recycled_watchdog_tripped) || id(recycled_valve_closed).state;' 
+          then:
+            - if:
+                condition:
+                  not:
+                    script.is_running: recycled_water_watchdog
+                then:
+                  - globals.set:
+                      id: recycled_watchdog_tripped
+                      value: 'false'
+                  - script.execute: recycled_water_watchdog
+            - script.stop: recycled_valve_timeout
+            - pulse_meter.set_total_pulses:
+                id: recycled_water_flow_rate
+                value: 0
+
+            - globals.set:
+                id: recycled_valve_direction
+                value: '1'
+
+            - output.turn_off: recycled_valve_ain1
+            - output.turn_on: recycled_valve_ain2
+            - output.turn_on: valve_stby
+
+            - script.execute: recycled_valve_timeout
+          else:
+            - lambda: |-
+                ESP_LOGW("valve", "Recycled open rejected: installed=%d, open=%d, closed=%d, direction=%d, other_installed=%d, other_closed=%d, other_direction=%d, boot=%d, watchdog=%d, flow_lockout=%d",
+                  ${recycled_valve_installed}, id(recycled_valve_open).state, id(recycled_valve_closed).state,
+                  id(recycled_valve_direction), ${potable_valve_installed}, id(potable_valve_closed).state,
+                  id(potable_valve_direction), id(close_valves_on_boot).is_running(), id(recycled_watchdog_tripped), id(flow_faults) != 0);
+
+    close_action:
+      # Only close if CLOSED limit is inactive
+      - if:
+          condition:
+            and:
+              - lambda: 'return ${recycled_valve_installed};'
+              - binary_sensor.is_off: recycled_valve_closed
+              - lambda: 'return id(recycled_valve_direction) != 2;'
+              - lambda: 'return !${potable_valve_installed} || id(potable_valve_direction) == 0;'
+              - lambda: 'return !id(close_valves_on_boot).is_running();'
+          then:
+            - script.stop: recycled_valve_timeout
+            - globals.set:
+                id: recycled_valve_direction
+                value: '2'
+
+            - output.turn_on: recycled_valve_ain1
+            - output.turn_off: recycled_valve_ain2
+            - output.turn_on: valve_stby
+
+            - script.execute: recycled_valve_timeout
+          else:
+            - lambda: |-
+                ESP_LOGW("valve", "Recycled close rejected: installed=%d, open=%d, closed=%d, direction=%d, other_installed=%d, other_closed=%d, other_direction=%d, boot=%d, watchdog=%d",
+                  ${recycled_valve_installed}, id(recycled_valve_open).state, id(recycled_valve_closed).state,
+                  id(recycled_valve_direction), ${potable_valve_installed}, id(potable_valve_closed).state,
+                  id(potable_valve_direction), id(close_valves_on_boot).is_running(), id(recycled_watchdog_tripped));
+
+    stop_action:
+      - if:
+          condition:
+            and:
+              - lambda: 'return id(flow_faults) == 0 && !id(flow_safety_close).is_running();'
+              - lambda: 'return ${recycled_valve_installed};'
+              - lambda: 'return !id(recycled_watchdog_tripped);'
+              - lambda: 'return !${potable_valve_installed} || id(potable_valve_direction) == 0;'
+              - lambda: 'return !id(close_valves_on_boot).is_running();'
+          then:
+            - script.stop: recycled_valve_timeout
+            - output.turn_off: recycled_valve_ain1
+            - output.turn_off: recycled_valve_ain2
+            - output.turn_off: valve_stby
+            - globals.set:
+                id: recycled_valve_direction
+                value: '0' 
+
+
+
+  # -------------------------------------------------------
+  # POTABLE WATER VALVE
+  # -------------------------------------------------------
+          else:
+            - lambda: |-
+                ESP_LOGW("valve", "Recycled stop rejected: installed=%d, open=%d, closed=%d, direction=%d, other_installed=%d, other_closed=%d, other_direction=%d, boot=%d, watchdog=%d",
+                  ${recycled_valve_installed}, id(recycled_valve_open).state, id(recycled_valve_closed).state,
+                  id(recycled_valve_direction), ${potable_valve_installed}, id(potable_valve_closed).state,
+                  id(potable_valve_direction), id(close_valves_on_boot).is_running(), id(recycled_watchdog_tripped));
+
+  - platform: template
+    name: "Potable Water Valve"
+    id: potable_water_valve
+
+    lambda: |-
+      if (id(potable_valve_open).state) {
+        return COVER_OPEN;
+      }
+
+      if (id(potable_valve_closed).state) {
+        return COVER_CLOSED;
+      }
+
+      return {};
+
+    open_action:
+      # Ignore repeated open commands while opening or fully open.
+      - if:
+          condition:
+            and:
+              - lambda: 'return id(flow_faults) == 0 && !id(flow_safety_close).is_running();'
+              - lambda: 'return ${potable_valve_installed};'
+              - binary_sensor.is_off: potable_valve_open
+              - lambda: 'return id(potable_valve_direction) != 1;'
+              - lambda: 'return !${recycled_valve_installed} || id(recycled_valve_closed).state;'
+              - lambda: 'return !${recycled_valve_installed} || id(recycled_valve_direction) == 0;'
+              - lambda: 'return !id(close_valves_on_boot).is_running();'
+              - lambda: 'return !id(potable_watchdog_tripped) || id(potable_valve_closed).state;' 
+          then:
+            - if:
+                condition:
+                  not:
+                    script.is_running: potable_water_watchdog
+                then:
+                  - globals.set:
+                      id: potable_watchdog_tripped
+                      value: 'false'
+                  - script.execute: potable_water_watchdog
+            - script.stop: potable_valve_timeout
+            - pulse_meter.set_total_pulses:
+                id: potable_water_flow_rate
+                value: 0
+
+            - globals.set:
+                id: potable_valve_direction
+                value: '1'
+
+            - output.turn_off: potable_valve_bin1
+            - output.turn_on: potable_valve_bin2
+            - output.turn_on: valve_stby
+
+            - script.execute: potable_valve_timeout
+          else:
+            - lambda: |-
+                ESP_LOGW("valve", "Potable open rejected: installed=%d, open=%d, closed=%d, direction=%d, other_installed=%d, other_closed=%d, other_direction=%d, boot=%d, watchdog=%d, flow_lockout=%d",
+                  ${potable_valve_installed}, id(potable_valve_open).state, id(potable_valve_closed).state,
+                  id(potable_valve_direction), ${recycled_valve_installed}, id(recycled_valve_closed).state,
+                  id(recycled_valve_direction), id(close_valves_on_boot).is_running(), id(potable_watchdog_tripped), id(flow_faults) != 0);
+
+    close_action:
+      # Only close if CLOSED limit is inactive
+      - if:
+          condition:
+            and:
+              - lambda: 'return ${potable_valve_installed};'
+              - binary_sensor.is_off: potable_valve_closed
+              - lambda: 'return id(potable_valve_direction) != 2;'
+              - lambda: 'return !${recycled_valve_installed} || id(recycled_valve_direction) == 0;'
+              - lambda: 'return !id(close_valves_on_boot).is_running();'
+          then:
+            - script.stop: potable_valve_timeout
+            - globals.set:
+                id: potable_valve_direction
+                value: '2'
+
+            - output.turn_on: potable_valve_bin1
+            - output.turn_off: potable_valve_bin2
+            - output.turn_on: valve_stby
+
+            - script.execute: potable_valve_timeout
+          else:
+            - lambda: |-
+                ESP_LOGW("valve", "Potable close rejected: installed=%d, open=%d, closed=%d, direction=%d, other_installed=%d, other_closed=%d, other_direction=%d, boot=%d, watchdog=%d",
+                  ${potable_valve_installed}, id(potable_valve_open).state, id(potable_valve_closed).state,
+                  id(potable_valve_direction), ${recycled_valve_installed}, id(recycled_valve_closed).state,
+                  id(recycled_valve_direction), id(close_valves_on_boot).is_running(), id(potable_watchdog_tripped));
+
+    stop_action:
+      - if:
+          condition:
+            and:
+              - lambda: 'return id(flow_faults) == 0 && !id(flow_safety_close).is_running();'
+              - lambda: 'return ${potable_valve_installed};'
+              - lambda: 'return !id(potable_watchdog_tripped);'
+              - lambda: 'return !${recycled_valve_installed} || id(recycled_valve_direction) == 0;'
+              - lambda: 'return !id(close_valves_on_boot).is_running();'
+          then:
+            - script.stop: potable_valve_timeout
+            - output.turn_off: potable_valve_bin1
+            - output.turn_off: potable_valve_bin2
+            - output.turn_off: valve_stby
+            - globals.set:
+                id: potable_valve_direction
+                value: '0'
+          else:
+            - lambda: |-
+                ESP_LOGW("valve", "Potable stop rejected: installed=%d, open=%d, closed=%d, direction=%d, other_installed=%d, other_closed=%d, other_direction=%d, boot=%d, watchdog=%d",
+                  ${potable_valve_installed}, id(potable_valve_open).state, id(potable_valve_closed).state,
+                  id(potable_valve_direction), ${recycled_valve_installed}, id(recycled_valve_closed).state,
+                  id(recycled_valve_direction), id(close_valves_on_boot).is_running(), id(potable_watchdog_tripped)); 
+interval:
+  - interval: 1s
+    startup_delay: 3s
+    then:
+      - lambda: |-
+          static uint32_t since[5] = {};
+          static bool tracking[5] = {};
+          const uint32_t now = millis();
+          if (id(close_valves_on_boot).is_running() || id(flow_safety_close).is_running()) {
+            for (int i = 0; i < 5; i++) tracking[i] = false;
+            return;
+          }
+          float threshold = id(minimum_flow_threshold).state;
+          if (!std::isfinite(threshold)) threshold = 0.5f;
+          float leak_delay = id(unexpected_flow_delay).state;
+          if (!std::isfinite(leak_delay)) leak_delay = 30;
+          float low_delay = id(insufficient_flow_delay).state;
+          if (!std::isfinite(low_delay)) low_delay = 60;
+          const float rw = id(recycled_water_flow_rate).state;
+          const float pw = id(potable_water_flow_rate).state;
+          const bool rc = id(recycled_valve_closed).state;
+          const bool ro = id(recycled_valve_open).state;
+          const bool pc = id(potable_valve_closed).state;
+          const bool po = id(potable_valve_open).state;
+          const bool rs = id(recycled_valve_direction) == 0;
+          const bool ps = id(potable_valve_direction) == 0;
+          const bool conditions[5] = {
+            ${recycled_valve_installed} && rs && rc && !ro && std::isfinite(rw) && rw > threshold,
+            ${recycled_valve_installed} && rs && ro && !rc && (!std::isfinite(rw) || rw < threshold),
+            ${potable_valve_installed} && ps && pc && !po && std::isfinite(pw) && pw > threshold,
+            ${potable_valve_installed} && ps && po && !pc && (!std::isfinite(pw) || pw < threshold),
+            ${recycled_valve_installed} && ${potable_valve_installed} && ro && po
+          };
+          const uint32_t delays[5] = {
+            static_cast<uint32_t>(leak_delay * 1000), static_cast<uint32_t>(low_delay * 1000),
+            static_cast<uint32_t>(leak_delay * 1000), static_cast<uint32_t>(low_delay * 1000), 2000
+          };
+          const char *names[5] = {"RW unexpected flow", "RW insufficient or invalid flow", "Potable unexpected flow", "Potable insufficient or invalid flow", "Both valves open"};
+          bool close_required = false;
+          for (int i = 0; i < 5; i++) {
+            if (!conditions[i]) { tracking[i] = false; continue; }
+            if (!tracking[i]) { tracking[i] = true; since[i] = now; }
+            if (now - since[i] >= delays[i] && !(id(flow_faults) & (1 << i))) {
+              id(flow_faults) |= (1 << i);
+              ESP_LOGE("flow_safety", "%s; lockout latched", names[i]);
+              close_required = true;
+            }
+          }
+          if (close_required) id(flow_safety_close).execute();
+
+logger:
+
+ 
+api:
+  encryption:
+    key: !secret rw_tank_api_encryption_key
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: RW Tank Control Fallback Hotspot
+    password: !secret rw_tank_hotspot_password
+    
+preferences:
+  flash_write_interval: 1s
+  
+captive_portal:
+
+
+  

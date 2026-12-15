@@ -1,5 +1,4 @@
 #include "RenogyMockController.h"
-#include "StatusLEDManager.h"
 #include "SDLogger.h"
 #include <Arduino.h>
 
@@ -52,7 +51,6 @@ bool RenogyMockController::Poll() {
         }
         xSemaphoreGive(xMutex);
     }
-    StatusLEDManager::GetInstance()->SetCommsSuccess(true);
     return true;
 }
 

@@ -1,0 +1,778 @@
+alias: Irrigation - Execute
+description: >
+  Executes irrigation using recycled or potable water. Automatically supplements
+  recycled water with potable water when the tank reaches its minimum level.
+mode: single
+max_exceeded: warning
+fields:
+  water_source:
+    name: Water source
+    description: Preferred irrigation water source
+    required: true
+    selector:
+      select:
+        options:
+          - recycled
+          - potable
+  target_volume:
+    name: Target volume
+    description: Required irrigation volume in litres
+    required: true
+    selector:
+      number:
+        min: 1
+        max: 200
+        step: 1
+        unit_of_measurement: L
+        mode: box
+sequence:
+  - variables:
+      tank_minimum_level: 10
+      potable_flow_rate: 18.56
+      potable_max_duration: 720
+      maximum_target_volume: 200
+      recycled_dispensed: 0
+      potable_dispensed: 0
+      potable_duration: 0
+      switch_reason: Not required
+      start_time: '{{ as_timestamp(now()) }}'
+  - if:
+      - condition: template
+        value_template: |
+          {{ water_source | default('') not in ['recycled', 'potable']
+             or not is_number(target_volume | default(none))
+             or not (0 < target_volume | float(0)
+                     <= maximum_target_volume) }}
+    then:
+      - variables:
+          report_title: Irrigation - Error
+          report_message: Invalid irrigation execution parameters.
+      - action: persistent_notification.create
+        continue_on_error: true
+        data:
+          title: '{{ report_title }}'
+          message: '{{ report_message }}'
+          notification_id: irrigation_error
+      - action: notify.notify
+        continue_on_error: true
+        data:
+          title: '{{ report_title }}'
+          message: '{{ report_message }}'
+      - action: smtp.send_message
+        continue_on_error: true
+        target:
+          entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+        data:
+          title: '{{ report_title }}'
+          message: '{{ report_message }}'
+      - stop: Invalid irrigation parameters
+        error: true
+  - if:
+      - condition: template
+        value_template: >-
+          {{ not is_state('input_boolean.irrigation_safety_lockout', 'off') }}
+    then:
+      - variables:
+          report_title: WARNING - Irrigation Blocked by Safety Lockout
+          report_message: |
+            Automated irrigation blocked: before irrigation starts.
+            Requested volume: {{ target_volume }} L
+            Recycled dispensed: {{ recycled_dispensed }} L
+            Estimated potable dispensed: {{ potable_dispensed }} L
+            Outstanding water requirement: {{ target_volume | float(0) | round(1) }} L
+            HA safety lockout is active or its state cannot be verified.
+            No further automated watering will be initiated by this run.
+            Operator investigation and manual watering may be required.
+      - action: persistent_notification.create
+        continue_on_error: true
+        data:
+          title: '{{ report_title }}'
+          message: '{{ report_message }}'
+          notification_id: irrigation_error
+      - action: notify.notify
+        continue_on_error: true
+        data:
+          title: '{{ report_title }}'
+          message: '{{ report_message }}'
+      - action: smtp.send_message
+        continue_on_error: true
+        target:
+          entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+        data:
+          title: '{{ report_title }}'
+          message: '{{ report_message }}'
+      - stop: Irrigation blocked by safety lockout
+        error: true
+  - variables:
+      initial_tank_level: |
+        {{ states(
+          'sensor.side_yard_rw_tank_controller_water_level_percentage'
+        ) | float(none) }}
+      recycled_valve_closed: |
+        {{ is_state(
+          'binary_sensor.rw_tank_controller_recycled_valve_closed',
+          'on'
+        ) }}
+      potable_valve_off: |
+        {{ is_state(
+          'switch.smart_sprinkler_timer_1b0094afd360_watering',
+          'off'
+        ) }}
+  - if:
+      - condition: template
+        value_template: |
+          {{ not recycled_valve_closed
+             or not potable_valve_off }}
+    then:
+      - variables:
+          report_title: Irrigation - Aborted
+          report_message: |
+            Unable to establish safe initial valve states.
+            Recycled valve closed: {{ recycled_valve_closed }}
+            Potable valve off: {{ potable_valve_off }}
+      - action: persistent_notification.create
+        continue_on_error: true
+        data:
+          title: '{{ report_title }}'
+          message: '{{ report_message }}'
+          notification_id: irrigation_error
+      - action: notify.notify
+        continue_on_error: true
+        data:
+          title: '{{ report_title }}'
+          message: '{{ report_message }}'
+      - action: smtp.send_message
+        continue_on_error: true
+        target:
+          entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+        data:
+          title: '{{ report_title }}'
+          message: '{{ report_message }}'
+      - stop: Unsafe initial valve states
+        error: true
+  - variables:
+      effective_water_source: |
+        {% if water_source == 'recycled'
+              and initial_tank_level is not none
+              and tank_minimum_level < initial_tank_level <= 100 %}
+          recycled
+        {% else %}
+          potable
+        {% endif %}
+      switch_reason: |
+        {% if water_source == 'potable' %}
+          Potable water requested
+        {% elif initial_tank_level is none
+              or not (0 <= initial_tank_level <= 100) %}
+          Tank level sensor unavailable or invalid
+        {% elif initial_tank_level <= tank_minimum_level %}
+          Insufficient recycled water at start
+        {% else %}
+          Not required
+        {% endif %}
+  - if:
+      - condition: template
+        value_template: |
+          {{ effective_water_source == 'recycled' }}
+    then:
+      - if:
+          - condition: template
+            value_template: |
+              {{ not is_number(states(
+                'sensor.side_yard_rw_tank_controller_recycled_water_dispensed'
+              )) }}
+        then:
+          - variables:
+              report_title: Irrigation - Aborted
+              report_message: Recycled water volume sensor unavailable.
+          - action: persistent_notification.create
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+              notification_id: irrigation_error
+          - action: notify.notify
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - action: smtp.send_message
+            continue_on_error: true
+            target:
+              entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - stop: Volume sensor unavailable
+            error: true
+      - if:
+          - condition: template
+            value_template: >-
+              {{ not is_state('input_boolean.irrigation_safety_lockout', 'off') }}
+        then:
+          - variables:
+              report_title: WARNING - Irrigation Blocked by Safety Lockout
+              report_message: |
+                Automated irrigation blocked: before recycled watering starts.
+                Requested volume: {{ target_volume }} L
+                Recycled dispensed: {{ recycled_dispensed }} L
+                Estimated potable dispensed: {{ potable_dispensed }} L
+                Outstanding water requirement: {{ target_volume | float(0) | round(1) }} L
+                HA safety lockout is active or its state cannot be verified.
+                No further automated watering will be initiated by this run.
+                Operator investigation and manual watering may be required.
+          - action: persistent_notification.create
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+              notification_id: irrigation_error
+          - action: notify.notify
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - action: smtp.send_message
+            continue_on_error: true
+            target:
+              entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - stop: Irrigation blocked by safety lockout
+            error: true
+      - action: cover.open_cover
+        target:
+          entity_id: cover.rw_tank_controller_recycled_water_valve
+        continue_on_error: true
+      - delay:
+          seconds: 2
+      - wait_template: |
+          {% set volume = states(
+            'sensor.side_yard_rw_tank_controller_recycled_water_dispensed'
+          ) | float(none) %} {% set level = states(
+            'sensor.side_yard_rw_tank_controller_water_level_percentage'
+          ) | float(none) %} {{ volume is none
+             or volume < 0
+             or volume >= target_volume | float
+             or level is none
+             or level <= tank_minimum_level
+             or level > 100
+             or (not is_state('input_boolean.irrigation_safety_lockout', 'off')
+                 and is_state('binary_sensor.rw_tank_controller_recycled_valve_closed', 'on')) }}
+        timeout:
+          minutes: 40
+        continue_on_timeout: true
+      - variables:
+          recycled_stop_reason: |
+            {% set volume = states(
+              'sensor.side_yard_rw_tank_controller_recycled_water_dispensed'
+            ) | float(none) %} {% set level = states(
+              'sensor.side_yard_rw_tank_controller_water_level_percentage'
+            ) | float(none) %} {% if not wait.completed %}
+              timeout
+            {% elif volume is none or volume < 0 %}
+              volume_sensor_failure
+            {% elif volume >= target_volume | float %}
+              target_reached
+            {% elif not is_state('input_boolean.irrigation_safety_lockout', 'off')
+                  and is_state('binary_sensor.rw_tank_controller_recycled_valve_closed', 'on') %}
+              safety_lockout
+            {% elif level is none or not (0 <= level <= 100) %}
+              tank_sensor_failure
+            {% elif level <= tank_minimum_level %}
+              low_tank_level
+            {% else %}
+              unexpected_stop
+            {% endif %}
+      - action: cover.close_cover
+        target:
+          entity_id: cover.rw_tank_controller_recycled_water_valve
+        continue_on_error: true
+      - wait_template: |
+          {{ is_state(
+            'binary_sensor.rw_tank_controller_recycled_valve_closed',
+            'on'
+          ) }}
+        timeout:
+          seconds: 35
+        continue_on_timeout: true
+      - if:
+          - condition: template
+            value_template: '{{ not wait.completed }}'
+        then:
+          - variables:
+              report_title: Irrigation - CRITICAL WARNING
+              report_message: |
+                Recycled water valve closure not confirmed.
+                Potable water will NOT be activated.
+                Manual inspection required.
+          - action: persistent_notification.create
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+              notification_id: irrigation_error
+          - action: notify.notify
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - action: smtp.send_message
+            continue_on_error: true
+            target:
+              entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - stop: Recycled valve closure not confirmed
+            error: true
+      - delay:
+          seconds: 5
+      - variables:
+          recycled_dispensed: |
+            {{ states(
+              'sensor.side_yard_rw_tank_controller_recycled_water_dispensed'
+            ) | float(none) }}
+      - if:
+          - condition: template
+            value_template: >-
+              {{ recycled_stop_reason == 'safety_lockout' }}
+        then:
+          - variables:
+              report_title: WARNING - Irrigation Blocked by Safety Lockout
+              report_message: |
+                Automated irrigation blocked: after recycled emergency closure.
+                Requested volume: {{ target_volume }} L
+                Recycled dispensed: {{ recycled_dispensed }} L
+                Estimated potable dispensed: {{ potable_dispensed }} L
+                Outstanding water requirement: {{ [0, target_volume | float(0) - recycled_dispensed | float(0)] | max | round(1) }} L
+                HA safety lockout is active or its state cannot be verified.
+                No further automated watering will be initiated by this run.
+                Operator investigation and manual watering may be required.
+          - action: persistent_notification.create
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+              notification_id: irrigation_error
+          - action: notify.notify
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - action: smtp.send_message
+            continue_on_error: true
+            target:
+              entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - stop: Irrigation blocked by safety lockout
+            error: true
+      - if:
+          - condition: template
+            value_template: |
+              {{ recycled_dispensed is none
+                 or recycled_dispensed < 0
+                 or recycled_stop_reason not in [
+                   'target_reached',
+                   'low_tank_level',
+                   'tank_sensor_failure'
+                 ] }}
+        then:
+          - variables:
+              report_title: Irrigation - Aborted
+              report_message: |
+                Recycled irrigation stopped unexpectedly.
+                Reason: {{ recycled_stop_reason }}
+                Dispensed: {{ recycled_dispensed }} L
+                Recycled valve closed.
+                Potable water not activated.
+          - action: persistent_notification.create
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+              notification_id: irrigation_error
+          - action: notify.notify
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - action: smtp.send_message
+            continue_on_error: true
+            target:
+              entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - stop: Recycled irrigation failure
+            error: true
+      - variables:
+          switch_reason: |
+            {% if recycled_stop_reason == 'low_tank_level' %}
+              Recycled tank reached minimum level
+            {% elif recycled_stop_reason == 'tank_sensor_failure' %}
+              Tank level sensor became unavailable or invalid
+            {% else %}
+              Not required
+            {% endif %}
+  - variables:
+      remaining_volume: |
+        {{ [0, target_volume | float - recycled_dispensed]
+           | max | round(2) }}
+  - if:
+      - condition: template
+        value_template: '{{ remaining_volume > 0 }}'
+    then:
+      - if:
+          - condition: template
+            value_template: >-
+              {{ not is_state('input_boolean.irrigation_safety_lockout', 'off') }}
+        then:
+          - variables:
+              report_title: WARNING - Irrigation Blocked by Safety Lockout
+              report_message: |
+                Automated irrigation blocked: before potable watering or fallback.
+                Requested volume: {{ target_volume }} L
+                Recycled dispensed: {{ recycled_dispensed }} L
+                Estimated potable dispensed: {{ potable_dispensed }} L
+                Outstanding water requirement: {{ remaining_volume | round(1) }} L
+                HA safety lockout is active or its state cannot be verified.
+                No further automated watering will be initiated by this run.
+                Operator investigation and manual watering may be required.
+          - action: persistent_notification.create
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+              notification_id: irrigation_error
+          - action: notify.notify
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - action: smtp.send_message
+            continue_on_error: true
+            target:
+              entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - stop: Irrigation blocked by safety lockout
+            error: true
+      - if:
+          - condition: template
+            value_template: |
+              {{ not is_state(
+                'binary_sensor.rw_tank_controller_recycled_valve_closed',
+                'on'
+              ) or not is_state(
+                'switch.smart_sprinkler_timer_1b0094afd360_watering',
+                'off'
+              ) }}
+        then:
+          - variables:
+              report_title: Irrigation - Aborted
+              report_message: Unsafe valve state before potable irrigation.
+          - action: persistent_notification.create
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+              notification_id: irrigation_error
+          - action: notify.notify
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - action: smtp.send_message
+            continue_on_error: true
+            target:
+              entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - stop: Unsafe valve state
+            error: true
+      - variables:
+          potable_duration: |
+            {{ [potable_max_duration,
+                [1, (remaining_volume * 60 / potable_flow_rate)
+                    | round(0) | int] | max]
+               | min }}
+      - action: number.set_value
+        target:
+          entity_id: number.smart_sprinkler_timer_1b0094afd360_watering_duration
+        data:
+          value: '{{ potable_duration }}'
+      - wait_template: |
+          {{ states(
+            'number.smart_sprinkler_timer_1b0094afd360_watering_duration'
+          ) | int(-1) == potable_duration }}
+        timeout:
+          seconds: 10
+        continue_on_timeout: true
+      - if:
+          - condition: template
+            value_template: '{{ not wait.completed }}'
+        then:
+          - variables:
+              report_title: Irrigation - Aborted
+              report_message: Unable to confirm Meross watering duration.
+          - action: persistent_notification.create
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+              notification_id: irrigation_error
+          - action: notify.notify
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - action: smtp.send_message
+            continue_on_error: true
+            target:
+              entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - stop: Meross duration not confirmed
+            error: true
+      - delay:
+          seconds: 30
+      - if:
+          - condition: template
+            value_template: >-
+              {{ not is_state('input_boolean.irrigation_safety_lockout', 'off') }}
+        then:
+          - variables:
+              report_title: WARNING - Irrigation Blocked by Safety Lockout
+              report_message: |
+                Automated irrigation blocked: after Meross timer configuration.
+                Requested volume: {{ target_volume }} L
+                Recycled dispensed: {{ recycled_dispensed }} L
+                Estimated potable dispensed: {{ potable_dispensed }} L
+                Outstanding water requirement: {{ remaining_volume | round(1) }} L
+                HA safety lockout is active or its state cannot be verified.
+                No further automated watering will be initiated by this run.
+                Operator investigation and manual watering may be required.
+          - action: persistent_notification.create
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+              notification_id: irrigation_error
+          - action: notify.notify
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - action: smtp.send_message
+            continue_on_error: true
+            target:
+              entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - stop: Irrigation blocked by safety lockout
+            error: true
+      - action: switch.turn_on
+        target:
+          entity_id: switch.smart_sprinkler_timer_1b0094afd360_watering
+        continue_on_error: true
+      - wait_template: |
+          {{ is_state(
+            'switch.smart_sprinkler_timer_1b0094afd360_watering',
+            'on'
+          ) }}
+        timeout:
+          seconds: 15
+        continue_on_timeout: true
+      - if:
+          - condition: template
+            value_template: '{{ not wait.completed }}'
+        then:
+          - action: switch.turn_off
+            target:
+              entity_id: switch.smart_sprinkler_timer_1b0094afd360_watering
+            continue_on_error: true
+          - variables:
+              report_title: Irrigation - Aborted
+              report_message: Meross watering activation not confirmed.
+          - action: persistent_notification.create
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+              notification_id: irrigation_error
+          - action: notify.notify
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - action: smtp.send_message
+            continue_on_error: true
+            target:
+              entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - stop: Meross activation not confirmed
+            error: true
+      - variables:
+          potable_start_time: '{{ as_timestamp(now()) }}'
+      - wait_template: |
+          {{ is_state(
+            'switch.smart_sprinkler_timer_1b0094afd360_watering',
+            'off'
+          ) }}
+        timeout:
+          seconds: '{{ potable_duration + 30 }}'
+        continue_on_timeout: true
+      - variables:
+          potable_timer_completed: '{{ wait.completed }}'
+      - if:
+          - condition: template
+            value_template: '{{ not potable_timer_completed }}'
+        then:
+          - action: switch.turn_off
+            target:
+              entity_id: switch.smart_sprinkler_timer_1b0094afd360_watering
+            continue_on_error: true
+      - wait_template: |
+          {{ is_state(
+            'switch.smart_sprinkler_timer_1b0094afd360_watering',
+            'off'
+          ) }}
+        timeout:
+          seconds: 15
+        continue_on_timeout: true
+      - if:
+          - condition: template
+            value_template: '{{ not wait.completed }}'
+        then:
+          - variables:
+              report_title: Irrigation - CRITICAL WARNING
+              report_message: |
+                Potable water valve closure not confirmed.
+                Manual inspection required.
+          - action: persistent_notification.create
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+              notification_id: irrigation_error
+          - action: notify.notify
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - action: smtp.send_message
+            continue_on_error: true
+            target:
+              entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - stop: Potable valve closure not confirmed
+            error: true
+      - variables:
+          potable_elapsed: |
+            {{ as_timestamp(now()) - potable_start_time }}
+          potable_dispensed: |
+            {{ (potable_elapsed * potable_flow_rate / 60)
+               | round(1) }}
+      - if:
+          - condition: template
+            value_template: |
+              {{ not potable_timer_completed
+                 or potable_elapsed < potable_duration - 15
+                 or (not is_state('input_boolean.irrigation_safety_lockout', 'off')
+                     and potable_elapsed < potable_duration) }}
+        then:
+          - variables:
+              report_title: Irrigation - Incomplete
+              report_message: |
+                Potable irrigation did not complete normally.
+                Requested duration: {{ potable_duration }} s
+                Observed duration: {{ potable_elapsed | round(0) }} s
+                Recycled dispensed: {{ recycled_dispensed }} L
+                Estimated potable dispensed: {{ potable_dispensed }} L
+                Both valves closed.
+          - action: persistent_notification.create
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+              notification_id: irrigation_error
+          - action: notify.notify
+            continue_on_error: true
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - action: smtp.send_message
+            continue_on_error: true
+            target:
+              entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+            data:
+              title: '{{ report_title }}'
+              message: '{{ report_message }}'
+          - stop: Potable irrigation incomplete
+            error: true
+  - variables:
+      total_dispensed: |
+        {{ (recycled_dispensed + potable_dispensed) | round(1) }}
+      final_tank_level: |
+        {{ states(
+          'sensor.side_yard_rw_tank_controller_water_level_percentage'
+        ) }}
+      elapsed_minutes: |
+        {{ ((as_timestamp(now()) - start_time) / 60)
+           | round(1) }}
+  - action: input_datetime.set_datetime
+    target:
+      entity_id: input_datetime.last_irrigation
+    data:
+      timestamp: '{{ as_timestamp(now()) }}'
+  - variables:
+      report_title: Irrigation - Completed
+      report_message: |
+        Target volume: {{ target_volume }} L
+
+        Recycled water: {{ recycled_dispensed | round(1) }} L
+        Potable water: {{ potable_dispensed | round(1) }} L (estimated)
+        Total dispensed: {{ total_dispensed }} L
+
+        Preferred source: {{ water_source }}
+        Initial source: {{ effective_water_source }}
+        Potable water reason: {{ switch_reason }}
+
+        Potable duration: {{ potable_duration }} seconds
+        Total elapsed time: {{ elapsed_minutes }} minutes
+
+        Initial tank level: {{ initial_tank_level }} %
+        Final tank level: {{ final_tank_level }} %
+
+        Recycled valve: Closed
+        Potable valve: Off
+  - action: persistent_notification.create
+    continue_on_error: true
+    data:
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+      notification_id: irrigation_execution
+  - action: notify.notify
+    continue_on_error: true
+    data:
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: smtp.send_message
+    continue_on_error: true
+    target:
+      entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+    data:
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'

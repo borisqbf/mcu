@@ -1,4 +1,6 @@
 #include <Arduino.h>
+#include <cmath>
+#include <freertos/queue.h>
 #include "Config.h"
 #include "SettingsManager.h"
 #include "LCDReporter.h"
@@ -10,10 +12,14 @@
 #include "MqttController.h"
 #include "SystemManager.h"
 
+// TLS handshakes need more stack than the MQTT polling loop alone.
+constexpr uint32_t MQTT_TASK_STACK_BYTES = 12 * 1024;
+
 // --- Global State ---
 enum PowerMode : byte { OnSolar = 0, OnGrid = 1 };
 PowerMode currentMode = OnGrid;
-unsigned long lastTogglePressed = 0;
+TaskHandle_t controlTask = nullptr;
+QueueHandle_t modeUpdates = nullptr;
 
 IRenogyController* activeRenogy = nullptr;
 
@@ -22,9 +28,7 @@ IRenogyController* GetActiveRenogyController() {
 }
 
 // --- Forward Declarations ---
-void ToSolarMode();
-void ToMainMode();
-void ToggleMode();
+void SetPowerMode(PowerMode mode);
 void IRAM_ATTR IntCallback();
 
 void TaskSystem(void *pvParameters);
@@ -36,11 +40,11 @@ void setup() {
     
     pinMode(RELAY_PIN, OUTPUT);
     pinMode(SOLAR_MODE_LED_PIN, OUTPUT);
-    pinMode(TOGGLE_PIN, INPUT_PULLUP);
+    pinMode(TOGGLE_PIN, INPUT);
     pinMode(MANUAL_PIN, INPUT_PULLDOWN);
-    pinMode(DEBUG_PIN, INPUT_PULLUP);
+    pinMode(DEBUG_PIN, INPUT);
     
-    ToMainMode();
+    digitalWrite(RELAY_PIN, LOW);
     
     SettingsManager::GetInstance()->Begin();
     LCDReporter::GetInstance()->Begin();
@@ -59,65 +63,46 @@ void setup() {
     activeRenogy->Begin();
     MqttController::GetInstance()->Begin();
     
-    attachInterrupt(digitalPinToInterrupt(TOGGLE_PIN), IntCallback, RISING);
-
+    modeUpdates = xQueueCreate(1, sizeof(PowerMode));
+    if (xTaskCreatePinnedToCore(TaskControl, "TaskCtrl", 4096, NULL, 2, &controlTask, 1) == pdPASS) {
+        attachInterrupt(digitalPinToInterrupt(TOGGLE_PIN), IntCallback, RISING);
+    } else {
+        SDLogger::GetInstance()->LogError("[BOOT] Unable to start relay control task.");
+    }
     xTaskCreatePinnedToCore(TaskSystem, "TaskSys", 8192, NULL, 1, NULL, 0);
-    xTaskCreatePinnedToCore(TaskControl, "TaskCtrl", 4096, NULL, 2, NULL, 1);
-    xTaskCreatePinnedToCore(TaskTelemetry, "TaskMqtt", 4096, NULL, 1, NULL, 1);
+    if (xTaskCreatePinnedToCore(TaskTelemetry, "TaskMqtt", MQTT_TASK_STACK_BYTES, NULL, 1, NULL, 1) != pdPASS) {
+        SDLogger::GetInstance()->LogError("[BOOT] Unable to start MQTT telemetry task.");
+    }
     
     SDLogger::GetInstance()->LogInfo("[BOOT] System Initialized.");
 }
 
 void loop() {
-    vTaskDelay(pdMS_TO_TICKS(1000));
+    StatusLEDManager::GetInstance()->UpdateNetworkLED(WiFi.status() == WL_CONNECTED);
+    vTaskDelay(pdMS_TO_TICKS(10));
 }
 
-void ToSolarMode() {
-    if (currentMode == OnGrid) {
-        MqttController::GetInstance()->PublishTelemetry("{\"status\":\"Switching to Solar\"}");
-        SDLogger::GetInstance()->LogInfo("Switching power mode to SOLAR");
-    }
-    currentMode = OnSolar;
-    digitalWrite(SOLAR_MODE_LED_PIN, HIGH);
-    digitalWrite(RELAY_PIN, HIGH);
-    StatusLEDManager::GetInstance()->SetSolarMode(true);
-}
+void SetPowerMode(PowerMode mode) {
+    if (mode == currentMode) return;
 
-void ToMainMode() {
-    if (currentMode != OnGrid) {
-        MqttController::GetInstance()->PublishTelemetry("{\"status\":\"Switching to Mains\"}");
-        SDLogger::GetInstance()->LogInfo("Switching power mode to MAINS");
-    }
-    currentMode = OnGrid;
-    digitalWrite(SOLAR_MODE_LED_PIN, LOW);
-    digitalWrite(RELAY_PIN, LOW);
-    StatusLEDManager::GetInstance()->SetSolarMode(false);
-}
-
-void ToggleMode() {
-    if (currentMode == OnSolar) ToMainMode();
-    else ToSolarMode();
+    const bool solar = mode == OnSolar;
+    digitalWrite(RELAY_PIN, solar ? HIGH : LOW);
+    currentMode = mode;
+    StatusLEDManager::GetInstance()->SetSolarMode(solar);
+    if (modeUpdates) xQueueOverwrite(modeUpdates, &mode);
+    SDLogger::GetInstance()->LogInfo(solar ? "Switching power mode to SOLAR" : "Switching power mode to MAINS");
 }
 
 void IRAM_ATTR IntCallback() {
-    if (digitalRead(MANUAL_PIN) == HIGH) {
-        unsigned long now = millis();
-        if (now - lastTogglePressed > 400) {
-            ToggleMode();
-            lastTogglePressed = now;
-        }
-    }
+    BaseType_t taskWoken = pdFALSE;
+    vTaskNotifyGiveFromISR(controlTask, &taskWoken);
+    if (taskWoken == pdTRUE) portYIELD_FROM_ISR();
 }
 
 void TaskSystem(void *pvParameters) {
-    StatusLEDManager::GetInstance()->SetWiFiState(WIFI_LED_CONNECTING);
     SystemManager::GetInstance()->Begin();
-    StatusLEDManager::GetInstance()->SetWiFiState(WIFI_LED_CONNECTED);
-    SDLogger::GetInstance()->LogInfo("[TaskSystem] WiFi connected & Web/OTA active.");
-
     for (;;) {
         SystemManager::GetInstance()->Process();
-        StatusLEDManager::GetInstance()->Update();
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
@@ -125,28 +110,51 @@ void TaskSystem(void *pvParameters) {
 void TaskControl(void *pvParameters) {
     SettingsManager* settings = SettingsManager::GetInstance();
     LCDReporter* lcd = LCDReporter::GetInstance();
-    
+    unsigned long lastPoll = millis() - MODBUS_POLLING_PERIOD;
+    unsigned long lastToggle = millis() - 400;
+    unsigned int failedPolls = 0;
+
     for (;;) {
-        if (activeRenogy->Poll()) {
-            float vBat = activeRenogy->GetBatteryVoltage();
-            float cChg = activeRenogy->GetBatteryChargingCurrent();
-            
-            lcd->ShowData(vBat, cChg);
-            
-            if (digitalRead(MANUAL_PIN) == LOW) {
-                float onGridT = settings->GetOnGridThreshold();
-                float onSolarT = settings->GetOnSolarThreshold();
-                
-                if (vBat < onGridT && vBat > 7.0) {
-                    ToMainMode();
-                } else if (vBat > onSolarT) {
-                    ToSolarMode();
-                }
+        const unsigned long elapsed = millis() - lastPoll;
+        const TickType_t wait = elapsed >= MODBUS_POLLING_PERIOD
+            ? 0 : pdMS_TO_TICKS(MODBUS_POLLING_PERIOD - elapsed) + 1;
+        if (ulTaskNotifyTake(pdTRUE, wait) && digitalRead(MANUAL_PIN) == HIGH) {
+            const unsigned long now = millis();
+            if (now - lastToggle >= 400) {
+                lastToggle = now;
+                SetPowerMode(currentMode == OnSolar ? OnGrid : OnSolar);
             }
-        } else {
-            SDLogger::GetInstance()->LogError("[TaskControl] Renogy poll failed.");
         }
-        vTaskDelay(pdMS_TO_TICKS(MODBUS_POLLING_PERIOD));
+        if (millis() - lastPoll < MODBUS_POLLING_PERIOD) continue;
+
+        lastPoll = millis();
+        const bool pollSucceeded = activeRenogy->Poll();
+        const RenogyData data = pollSucceeded ? activeRenogy->GetData() : RenogyData{};
+        const float vBat = data.batteryVoltage;
+        const bool automatic = digitalRead(MANUAL_PIN) == LOW;
+        const bool validReading = pollSucceeded && std::isfinite(vBat) && vBat > 7.0f;
+        StatusLEDManager::GetInstance()->SetRenogyHealthy(validReading);
+        if (!validReading) {
+            if (failedPolls < RENOGY_FAILURES_BEFORE_GRID) ++failedPolls;
+            if (automatic && failedPolls >= RENOGY_FAILURES_BEFORE_GRID && currentMode == OnSolar) {
+                SetPowerMode(OnGrid);
+                SDLogger::GetInstance()->LogError("[TaskControl] Switched to mains after consecutive invalid Renogy readings.");
+            }
+            SDLogger::GetInstance()->LogError(pollSucceeded ? "[TaskControl] Invalid Renogy battery voltage."
+                                                            : "[TaskControl] Renogy poll failed.");
+            continue;
+        }
+
+        failedPolls = 0;
+        if (automatic) {
+            const VoltageThresholds thresholds = settings->GetVoltageThresholds();
+            if (vBat < thresholds.onGrid) {
+                SetPowerMode(OnGrid);
+            } else if (vBat > thresholds.onSolar) {
+                SetPowerMode(OnSolar);
+            }
+        }
+        lcd->ShowData(vBat, data.batteryChargingCurrent);
     }
 }
 
@@ -155,8 +163,13 @@ void TaskTelemetry(void *pvParameters) {
     unsigned long lastPublish = 0;
     
     for (;;) {
+        mqtt->Process();
         if (WiFi.status() == WL_CONNECTED) {
-            mqtt->Process();
+            PowerMode mode;
+            if (mqtt->IsConnected() && modeUpdates && xQueueReceive(modeUpdates, &mode, 0) == pdTRUE) {
+                mqtt->PublishTelemetry(mode == OnSolar ? "{\"status\":\"Switching to Solar\"}"
+                                                       : "{\"status\":\"Switching to Mains\"}");
+            }
             
             unsigned long now = millis();
             if (mqtt->IsConnected() && (now - lastPublish >= MQTT_SENDING_PERIOD || lastPublish == 0)) {

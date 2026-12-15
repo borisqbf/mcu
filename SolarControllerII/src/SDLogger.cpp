@@ -55,6 +55,8 @@ void SDLogger::Log(const char* level, const char* msg) {
             Serial.println("[SD] Failed to open log file for appending.");
         }
         xSemaphoreGive(xMutex);
+    } else {
+        Serial.println("[SD] Log entry skipped after waiting 500 ms for the SD card.");
     }
 }
 
@@ -66,48 +68,58 @@ void SDLogger::LogError(const char* msg) {
     Log("ERROR", msg);
 }
 
-String SDLogger::GetRecentLogs(int maxLines) {
-    if (!isInitialized) {
-        return "SD card not available or not mounted.";
-    }
+static String ReadLogTail(File& file, int linesRemaining) {
+    constexpr size_t BlockSize = 512;
+    uint8_t block[BlockSize + 1];
+    const size_t end = file.size();
+    size_t start = end;
 
-    String result = "";
-    if (xSemaphoreTake(xMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
-        File file = SD.open(logFilePath, FILE_READ);
-        if (!file) {
-            xSemaphoreGive(xMutex);
-            return "No logs found.";
-        }
+    while (start > 0 && linesRemaining > 0) {
+        const size_t count = start < BlockSize ? start : BlockSize;
+        start -= count;
+        if (!file.seek(start) || file.read(block, count) != count) return "Unable to read SD log.";
 
-        // Read lines into a simple ring buffer or collect last N lines
-        const int MAX_BUFFER = 50;
-        if (maxLines > MAX_BUFFER) maxLines = MAX_BUFFER;
-        String lines[MAX_BUFFER];
-        int count = 0;
-
-        while (file.available()) {
-            String line = file.readStringUntil('\n');
-            line.trim();
-            if (line.length() > 0) {
-                lines[count % maxLines] = line;
-                count++;
+        for (size_t i = count; i > 0; --i) {
+            // A final newline terminates the last line without adding an empty line.
+            if (block[i - 1] == '\n' && start + i != end && --linesRemaining == 0) {
+                start += i;
+                break;
             }
         }
-        file.close();
-
-        int start = 0;
-        int numToShow = count;
-        if (count > maxLines) {
-            start = count % maxLines;
-            numToShow = maxLines;
-        }
-
-        for (int i = 0; i < numToShow; i++) {
-            int idx = (start + i) % maxLines;
-            result += lines[idx] + "\n";
-        }
-
-        xSemaphoreGive(xMutex);
     }
+
+    String result;
+    if (start == end) return result;
+    if (!result.reserve(end - start) || !file.seek(start)) return "Unable to read SD log.";
+
+    for (size_t remaining = end - start; remaining > 0;) {
+        const size_t count = remaining < BlockSize ? remaining : BlockSize;
+        if (file.read(block, count) != count) return "Unable to read SD log.";
+        block[count] = '\0';
+        result += reinterpret_cast<const char*>(block);
+        remaining -= count;
+    }
+    return result;
+}
+
+String SDLogger::GetRecentLogs(int maxLines) {
+    if (!isInitialized) return "SD card not available or not mounted.";
+    if (maxLines <= 0) return "";
+    if (maxLines > 50) maxLines = 50;
+
+    const uint32_t requestedAt = micros();
+    if (xSemaphoreTake(xMutex, pdMS_TO_TICKS(1000)) != pdTRUE) return "SD card busy. Try again.";
+
+    const uint32_t lockedAt = micros();
+    File file = SD.open(logFilePath, FILE_READ);
+    const size_t fileSize = file ? file.size() : 0;
+    String result = file ? ReadLogTail(file, maxLines) : String("No logs found.");
+    file.close();
+    const uint32_t lockDuration = micros() - lockedAt;
+    xSemaphoreGive(xMutex);
+
+    Serial.printf("[SD] Log tail: file=%lu bytes, wait=%lu us, SD lock=%lu us\n",
+                  static_cast<unsigned long>(fileSize), static_cast<unsigned long>(lockedAt - requestedAt),
+                  static_cast<unsigned long>(lockDuration));
     return result;
 }

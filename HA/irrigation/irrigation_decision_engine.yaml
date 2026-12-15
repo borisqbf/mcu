@@ -1,0 +1,405 @@
+alias: Irrigation - Decision Engine
+description: >
+  Weather-aware irrigation scheduling using Ecowitt actual measurements and BOM
+  forecasts.
+triggers:
+  - trigger: time
+    at: '22:00:00'
+conditions: []
+actions:
+  - variables:
+      dry_run: true
+      standard_volume: 200
+      soil_moisture_skip_threshold: 60
+      hot_weather_threshold: 30
+      tank_minimum_level: 10
+      summer_interval: 2
+      autumn_interval: 3
+      winter_interval: 3
+      spring_interval: 2
+      hot_weather_interval: 1
+      actual_rain_low: 2
+      actual_rain_medium: 5
+      actual_rain_high: 10
+      forecast_rain_low: 3
+      forecast_rain_medium: 5
+      forecast_rain_high: 10
+      potable_flow_rate: 18.56
+      potable_max_duration: 720
+  - variables:
+      current_month: '{{ now().month }}'
+      soil_moisture: |
+        {{ states('sensor.gw2000c_soil_moisture_1') | float(none) }}
+      actual_max_temp: |
+        {{ states('sensor.outside_gw2000c_maximum_temperature_last_24_hours')
+           | float(none) }}
+      rain_24h: |
+        {{ states('sensor.gw2000c_24h_rain_piezo')
+           | float(none) }}
+      rain_48h: |
+        {{ states('sensor.outside_gw2000c_rainfall_last_48_hours')
+           | float(none) }}
+      rain_72h: |
+        {{ states('sensor.outside_gw2000c_rainfall_last_72_hours')
+           | float(none) }}
+      tank_level: |
+        {{ states('sensor.side_yard_rw_tank_controller_water_level_percentage')
+           | float(none) }}
+      last_irrigation: |
+        {{ as_timestamp(states('input_datetime.last_irrigation'), none) }}
+  - action: weather.get_forecasts
+    target:
+      entity_id: weather.outside_brighton_hourly
+    data:
+      type: hourly
+    response_variable: bom_forecast
+    continue_on_error: true
+  - variables:
+      hourly_forecast: >
+        {% set response = bom_forecast | default({}, true) %} {% set forecast =
+        response.get(
+          'weather.outside_brighton_hourly', {}
+        ).get('forecast', []) %} {% set ns = namespace(items=[]) %} {% set start
+        = as_timestamp(now()) %} {% set end = start + 86400 %} {% for item in
+        forecast %}
+          {% set dt = as_datetime(item.datetime, none) %}
+          {% if dt is not none %}
+            {% if dt.tzinfo is none %}
+              {% set dt = dt.replace(tzinfo=now().tzinfo) %}
+            {% endif %}
+            {% set ts = as_timestamp(dt) %}
+            {% if start <= ts < end %}
+              {% set ns.items = ns.items + [item] %}
+            {% endif %}
+          {% endif %}
+        {% endfor %} {{ ns.items }}
+  - variables:
+      hourly_rain_valid: |
+        {{ hourly_forecast | count >= 24
+           and hourly_forecast
+             | selectattr('precipitation', 'defined')
+             | map(attribute='precipitation')
+             | select('number')
+             | list | count >= 24 }}
+      hourly_temp_valid: |
+        {{ hourly_forecast | count >= 24
+           and hourly_forecast
+             | selectattr('temperature', 'defined')
+             | map(attribute='temperature')
+             | select('number')
+             | list | count >= 24 }}
+  - variables:
+      forecast_rain: |
+        {% if hourly_rain_valid %}
+          {{ hourly_forecast
+             | map(attribute='precipitation')
+             | sum | round(2) }}
+        {% else %}
+          {{ states('sensor.outside_brighton_rain_amount_max_1')
+             | float(none) }}
+        {% endif %}
+      forecast_max_temp: |
+        {% if hourly_temp_valid %}
+          {{ hourly_forecast
+             | map(attribute='temperature')
+             | max }}
+        {% else %}
+          {{ states('sensor.outside_brighton_temp_max_1')
+             | float(none) }}
+        {% endif %}
+      forecast_rain_source: |
+        {% if hourly_rain_valid %}
+          BOM hourly
+        {% elif is_number(states(
+          'sensor.outside_brighton_rain_amount_max_1')) %}
+          BOM daily
+        {% else %}
+          Unavailable
+        {% endif %}
+      forecast_temp_source: |
+        {% if hourly_temp_valid %}
+          BOM hourly
+        {% elif is_number(states(
+          'sensor.outside_brighton_temp_max_1')) %}
+          BOM daily
+        {% else %}
+          Unavailable
+        {% endif %}
+  - variables:
+      season: |
+        {% if current_month in [12, 1, 2] %}
+          Summer
+        {% elif current_month in [3, 4, 5] %}
+          Autumn
+        {% elif current_month in [6, 7, 8] %}
+          Winter
+        {% else %}
+          Spring
+        {% endif %}
+      hot_weather: |
+        {{ (actual_max_temp is not none
+            and actual_max_temp > hot_weather_threshold)
+           or
+           (forecast_max_temp is not none
+            and forecast_max_temp > hot_weather_threshold) }}
+  - variables:
+      irrigation_interval: |
+        {% if hot_weather %}
+          {{ hot_weather_interval }}
+        {% elif season == 'Summer' %}
+          {{ summer_interval }}
+        {% elif season == 'Autumn' %}
+          {{ autumn_interval }}
+        {% elif season == 'Winter' %}
+          {{ winter_interval }}
+        {% else %}
+          {{ spring_interval }}
+        {% endif %}
+      days_since_irrigation: |
+        {% if last_irrigation is not none %}
+          {{ (now().date() -
+              as_local(as_datetime(last_irrigation)).date()).days }}
+        {% else %}
+          {{ none }}
+        {% endif %}
+  - variables:
+      actual_rain: |
+        {% if irrigation_interval == 1 %}
+          {{ rain_24h }}
+        {% elif irrigation_interval == 2 %}
+          {{ rain_48h }}
+        {% else %}
+          {{ rain_72h }}
+        {% endif %}
+      irrigation_due: |
+        {{ days_since_irrigation is not none
+           and days_since_irrigation >= irrigation_interval }}
+  - variables:
+      volume_after_actual_rain: |
+        {% if actual_rain is none %}
+          0
+        {% elif actual_rain >= actual_rain_high %}
+          0
+        {% elif actual_rain >= actual_rain_medium %}
+          {{ standard_volume * 0.5 }}
+        {% elif actual_rain >= actual_rain_low %}
+          {{ standard_volume * 0.75 }}
+        {% else %}
+          {{ standard_volume }}
+        {% endif %}
+  - variables:
+      forecast_multiplier: |
+        {% if forecast_rain is none %}
+          1
+        {% elif forecast_rain >= forecast_rain_high %}
+          0
+        {% elif forecast_rain >= forecast_rain_medium %}
+          0.5
+        {% elif forecast_rain >= forecast_rain_low %}
+          0.75
+        {% else %}
+          1
+        {% endif %}
+  - variables:
+      target_volume: |
+        {{ (volume_after_actual_rain * forecast_multiplier)
+           | round(0) | int }}
+      water_source: |
+        {% if tank_level is not none
+              and tank_minimum_level < tank_level <= 100 %}
+          recycled
+        {% else %}
+          potable
+        {% endif %}
+      tank_status: |
+        {% if tank_level is none
+              or tank_level < 0
+              or tank_level > 100 %}
+          Tank level sensor unavailable or invalid
+        {% elif tank_level <= tank_minimum_level %}
+          Insufficient recycled water
+        {% else %}
+          Recycled water available
+        {% endif %}
+  - variables:
+      potable_duration: |
+        {{ [potable_max_duration,
+            (target_volume * 60 / potable_flow_rate)
+            | round(0) | int] | min }}
+      weather_should_irrigate: |
+        {{ irrigation_due and target_volume > 0 }}
+      weather_decision_reason: |
+        {% if last_irrigation is none %}
+          Last irrigation date unavailable
+        {% elif not irrigation_due %}
+          Irrigation not yet due
+        {% elif actual_rain is none %}
+          Actual rainfall data unavailable
+        {% elif actual_rain >= actual_rain_high %}
+          Sufficient actual rainfall
+        {% elif forecast_multiplier == 0 %}
+          Sufficient rainfall forecast
+        {% else %}
+          Irrigation required
+        {% endif %}
+  - variables:
+      soil_moisture_valid: |
+        {{ soil_moisture is not none and 0 <= soil_moisture <= 100 }}
+  - variables:
+      soil_moisture_override: |
+        {{ weather_should_irrigate and soil_moisture_valid
+           and soil_moisture > soil_moisture_skip_threshold }}
+  - variables:
+      should_irrigate: |
+        {{ weather_should_irrigate and not soil_moisture_override }}
+      decision_reason: |
+        {{ 'Wet soil' if soil_moisture_override else weather_decision_reason }}
+  - variables:
+      safety_blocked: '{{ not is_state(''input_boolean.irrigation_safety_lockout'', ''off'') }}'
+      safety_lockout_state: '{{ states(''input_boolean.irrigation_safety_lockout'') }}'
+  - variables:
+      report_title: |
+        {% if should_irrigate and safety_blocked %}
+          WARNING - Irrigation Blocked by Safety Lockout
+        {% else %}
+          Irrigation - {{ 'DRY RUN' if dry_run else 'Decision' }}
+        {% endif %}
+      report_message: >
+        Decision: {{ 'BLOCKED' if should_irrigate and safety_blocked else
+        ('WATER' if should_irrigate else 'SKIP') }}
+
+        Safety lockout: {{ safety_lockout_state }}
+
+        {% if should_irrigate and safety_blocked %}
+
+        WARNING: Plants require {{ target_volume }} L of water. Automated
+        irrigation is prohibited because the safety lockout is active or its
+        state cannot be verified. No watering will be initiated by this run.
+        Operator investigation and manual watering may be required.
+
+        {% endif %}
+
+        Reason: {{ decision_reason }}
+
+        Soil moisture: {{ (soil_moisture | string ~ '%') if soil_moisture_valid
+        else 'Unavailable or invalid' }}
+
+        Soil moisture skip threshold: {{ soil_moisture_skip_threshold }}%
+        (strictly above)
+
+        Weather-based recommendation: {{ 'WATER' if weather_should_irrigate else
+        'SKIP' }}
+
+        Weather-based reason: {{ weather_decision_reason }}
+
+        Weather-based target: {{ target_volume if weather_should_irrigate else 0
+        }} L
+
+        Soil moisture override: {{ 'Applied' if soil_moisture_override else
+        ('Not applied' if soil_moisture_valid else 'Ignored - invalid or
+        unavailable') }}
+
+        Final irrigation volume (before safety lockout and dry run): {{
+        target_volume if should_irrigate else 0 }} L
+
+        Potential water savings from moisture override: {{ target_volume if
+        soil_moisture_override else 0 }} L
+
+
+        Season: {{ season }}
+
+        Hot weather: {{ 'Yes' if hot_weather else 'No' }}
+
+        Irrigation interval: {{ irrigation_interval }} day(s)
+
+        Days since last irrigation: {{ days_since_irrigation | round(2) if
+        days_since_irrigation is not none else 'Unavailable' }}
+
+
+        Actual weather:
+
+        Maximum temperature: {{ actual_max_temp }} °C
+
+        Rainfall 24h: {{ rain_24h }} mm
+
+        Rainfall 48h: {{ rain_48h }} mm
+
+        Rainfall 72h: {{ rain_72h }} mm
+
+        Applicable rainfall: {{ actual_rain }} mm
+
+
+        Forecast weather:
+
+        Expected Maximum temperature: {{ forecast_max_temp }} °C
+
+        Temperature source: {{ forecast_temp_source }}
+
+        Expected rainfall: {{ forecast_rain }} mm
+
+        Rainfall source: {{ forecast_rain_source }}
+
+
+        Irrigation calculation:
+
+        Standard volume: {{ standard_volume }} L
+
+        After actual rainfall: {{ volume_after_actual_rain }} L
+
+        Forecast multiplier: {{ forecast_multiplier }}
+
+        Calculated target: {{ target_volume }} L
+
+        Required volume: {{ target_volume if should_irrigate else 0 }} L
+
+        Scheduled volume: {{ target_volume if should_irrigate and not
+        safety_blocked and not dry_run else 0 }} L
+
+
+        Water source: {{ water_source }}
+
+        Tank level: {{ tank_level }} %
+
+        Tank status: {{ tank_status }}
+
+        {% if water_source == 'potable' and should_irrigate %}
+
+        Potable duration: {{ potable_duration }} seconds
+
+        {% endif %}
+
+        {% if dry_run %}
+
+
+        DRY RUN - No valves operated.
+
+        {% endif %}
+  - action: notify.notify
+    continue_on_error: true
+    data:
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: persistent_notification.create
+    continue_on_error: true
+    data:
+      notification_id: irrigation_decision
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - action: smtp.send_message
+    continue_on_error: true
+    target:
+      entity_id: notify.smtp_notifier_boris_qbf_hotmail_com
+    data:
+      title: '{{ report_title }}'
+      message: '{{ report_message }}'
+  - if:
+      - condition: template
+        value_template: |
+          {{ should_irrigate and not dry_run and not safety_blocked
+             and is_state('input_boolean.irrigation_safety_lockout', 'off') }}
+    then:
+      - action: script.irrigation_execute
+        data:
+          water_source: '{{ water_source }}'
+          target_volume: '{{ target_volume }}'
+mode: single

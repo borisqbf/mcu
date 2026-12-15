@@ -1,9 +1,10 @@
 #include "MqttController.h"
+#include "MqttRootCA.h"
 #include "SettingsManager.h"
-#include "LCDReporter.h"
 #include "StatusLEDManager.h"
 #include "SDLogger.h"
 #include <WiFi.h>
+#include <algorithm>
 
 MqttController *MqttController::GetInstance() {
     static MqttController theInstance;
@@ -12,30 +13,33 @@ MqttController *MqttController::GetInstance() {
 
 MqttController::MqttController() : mqtt(wifiClient) {}
 
+constexpr unsigned long MqttController::MaxRetry;
+
 void MqttController::Begin() {
-    wifiClient.setInsecure(); // Secure TLS connection (encrypted transport)
+    wifiClient.setCACert(MQTT_ROOT_CA);
     mqtt.setBufferSize(512);
+    mqtt.setSocketTimeout(5);
+    wifiClient.setHandshakeTimeout(10);
 }
 
 bool MqttController::Connect() {
     if (mqtt.connected()) return true;
 
     SettingsManager* settings = SettingsManager::GetInstance();
-    String server = settings->GetMqttServer();
+    brokerHost = settings->GetMqttServer();
     int port = settings->GetMqttPort();
     String user = settings->GetMqttUser();
     String pass = settings->GetMqttPass();
 
-    mqtt.setServer(server.c_str(), port);
+    mqtt.setServer(brokerHost.c_str(), port);
 
-    Serial.printf("Connecting securely to MQTT: %s:%d\n", server.c_str(), port);
+    Serial.printf("Connecting securely to MQTT: %s:%d\n", brokerHost.c_str(), port);
     
     String clientId = "SolarCtrl-" + String(uint32_t(ESP.getEfuseMac() >> 32), HEX);
     
     if (mqtt.connect(clientId.c_str(), user.c_str(), pass.c_str())) {
         Serial.println("MQTT Connected Securely");
-        LCDReporter::GetInstance()->ShowStatus("MQTT Connected");
-        StatusLEDManager::GetInstance()->SetError(false);
+        StatusLEDManager::GetInstance()->SetMqttFault(false);
         SDLogger::GetInstance()->LogInfo("MQTT Connected securely (TLS).");
         return true;
     } else {
@@ -45,31 +49,34 @@ bool MqttController::Connect() {
 }
 
 void MqttController::Process() {
-    if (!mqtt.connected()) {
-        unsigned long now = millis();
-        if (now - lastRetryAttempt > 15000) {
-            lastRetryAttempt = now;
-            if (WiFi.status() == WL_CONNECTED) {
-                Connect();
-            }
+    if (WiFi.status() != WL_CONNECTED) {
+        if (wifiWasConnected) {
+            wifiClient.stop();
+            StatusLEDManager::GetInstance()->SetMqttFault(false);
         }
-    } else {
-        mqtt.loop();
+        wifiWasConnected = false;
+        retryDelay = 0;
+        return;
+    }
+    wifiWasConnected = true;
+
+    if (mqtt.connected()) {
+        if (!mqtt.loop()) StatusLEDManager::GetInstance()->SetMqttFault(true);
+        return;
+    }
+    if (mqtt.state() == MQTT_CONNECTION_LOST) StatusLEDManager::GetInstance()->SetMqttFault(true);
+    if (millis() - lastRetryAttempt >= retryDelay) {
+        const bool connected = Connect();
+        Serial.printf("[MQTT] Stack high-water mark: %u bytes free\n",
+                      static_cast<unsigned int>(uxTaskGetStackHighWaterMark(nullptr)));
+        lastRetryAttempt = millis();
+        retryDelay = connected ? 0 : (retryDelay == 0 ? InitialRetry : std::min(retryDelay * 2, MaxRetry));
     }
 }
 
 bool MqttController::PublishTelemetry(const String& payload) {
-    if (!mqtt.connected()) {
-        Connect();
-        if (!mqtt.connected()) return false;
-    }
-    bool success = mqtt.publish("solar/telemetry", payload.c_str());
-    if (success) {
-        StatusLEDManager::GetInstance()->SetCommsSuccess(true);
-    } else {
-        StatusLEDManager::GetInstance()->SetCommsSuccess(false);
-        StatusLEDManager::GetInstance()->SetError(true);
-    }
+    const bool success = mqtt.connected() && mqtt.publish("solar/telemetry", payload.c_str());
+    StatusLEDManager::GetInstance()->SetMqttFault(!success);
     return success;
 }
 
@@ -91,6 +98,6 @@ void MqttController::HandleMQTTError(int errorCode) {
         case 5:  errorStr = "MQTT Unauthorized"; break;
     }
     Serial.printf("MQTT Error: %s (%d)\n", errorStr, errorCode);
-    StatusLEDManager::GetInstance()->SetError(true);
+    StatusLEDManager::GetInstance()->SetMqttFault(true);
     SDLogger::GetInstance()->LogError((String("MQTT: ") + errorStr).c_str());
 }

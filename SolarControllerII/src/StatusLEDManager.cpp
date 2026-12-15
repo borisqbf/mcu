@@ -19,41 +19,22 @@ void StatusLEDManager::Begin() {
     digitalWrite(SOLAR_MODE_LED_PIN, LOW);
 }
 
-void StatusLEDManager::SetError(bool isError) {
-    errorState = isError;
-    digitalWrite(RED_LED_PIN, errorState ? HIGH : LOW);
+void StatusLEDManager::SetRenogyHealthy(bool healthy) {
+    digitalWrite(RED_LED_PIN, healthy ? LOW : HIGH);
+    digitalWrite(GREEN_LED_PIN, healthy ? HIGH : LOW);
 }
 
-void StatusLEDManager::SetCommsSuccess(bool isSuccess) {
-    commsSuccess = isSuccess;
-    digitalWrite(GREEN_LED_PIN, commsSuccess ? HIGH : LOW);
-    if (isSuccess) {
-        // If comms succeeded, clear active error state
-        SetError(false);
-    }
-}
-
-void StatusLEDManager::SetWiFiState(WiFiLEDState state) {
-    wifiState = state;
-    if (wifiState == WIFI_LED_OFF) {
-        digitalWrite(BLUE_LED_PIN, LOW);
-    } else if (wifiState == WIFI_LED_CONNECTED) {
-        digitalWrite(BLUE_LED_PIN, HIGH);
-    }
+void StatusLEDManager::SetMqttFault(bool hasFault) {
+    mqttFault.store(hasFault, std::memory_order_relaxed);
 }
 
 void StatusLEDManager::SetSolarMode(bool isSolar) {
-    solarMode = isSolar;
-    digitalWrite(SOLAR_MODE_LED_PIN, solarMode ? HIGH : LOW);
+    digitalWrite(SOLAR_MODE_LED_PIN, isSolar ? HIGH : LOW);
 }
 
-void StatusLEDManager::Update() {
-    if (wifiState == WIFI_LED_CONNECTING) {
-        unsigned long now = millis();
-        if (now - lastBlinkTime >= BLINK_INTERVAL) {
-            lastBlinkTime = now;
-            blueLedToggle = !blueLedToggle;
-            digitalWrite(BLUE_LED_PIN, blueLedToggle ? HIGH : LOW);
-        }
-    }
+void StatusLEDManager::UpdateNetworkLED(bool wifiConnected) {
+    const unsigned long halfPeriodMs = wifiConnected ? 125 : 500;
+    const bool blink = !wifiConnected || mqttFault.load(std::memory_order_relaxed);
+    const bool on = !blink || (millis() / halfPeriodMs) % 2 == 0;
+    digitalWrite(BLUE_LED_PIN, on ? HIGH : LOW);
 }

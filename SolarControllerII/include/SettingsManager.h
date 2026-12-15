@@ -4,17 +4,21 @@
 #include <Preferences.h>
 #include "Config.h"
 
+struct VoltageThresholds {
+    float onGrid;
+    float onSolar;
+
+    bool IsValid() const;
+};
+
 class SettingsManager {
 public:
     static SettingsManager* GetInstance();
     
     void Begin();
     
-    float GetOnGridThreshold();
-    void SetOnGridThreshold(float value);
-    
-    float GetOnSolarThreshold();
-    void SetOnSolarThreshold(float value);
+    VoltageThresholds GetVoltageThresholds();
+    bool SetVoltageThresholds(const VoltageThresholds& thresholds);
     
     String GetMqttServer();
     void SetMqttServer(String value);
