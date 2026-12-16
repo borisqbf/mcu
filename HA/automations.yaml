@@ -45,48 +45,35 @@
       entity_id: input_boolean.pergola_was_open_before_rain
   mode: single
 - id: '1770103405598'
-  alias: Watch Movies
-  description: ''
+  alias: Home Theatre – Projector On
+  description: Activate cinema lighting when the projector turns on
   triggers:
   - trigger: state
-    entity_id:
-    - media_player.shield
-    for:
-      hours: 0
-      minutes: 0
-      seconds: 30
-    to:
-    - playing
-    from:
-    - paused
-  conditions:
-  - condition: state
     entity_id: media_player.eba8c0ec
-    state:
-    - 'on'
-  actions:
-  - action: script.watch_movies
-    metadata: {}
-    data: {}
-  mode: single
-- id: '1770107247596'
-  alias: Finish Watching
-  description: ''
-  triggers:
-  - trigger: state
-    entity_id:
-    - media_player.shield_3
-    to:
-    - 'off'
-    for:
-      hours: 0
-      minutes: 0
-      seconds: 3
+    to: 'on'
   conditions: []
   actions:
+  - action: script.watch_movies
+  mode: single
+- id: '1770107247596'
+  alias: Home Theatre – Projector Off
+  description: Restore general lighting when the projector turns off and the room
+    is occupied
+  triggers:
+  - trigger: state
+    entity_id: media_player.eba8c0ec
+    from: 'on'
+    to: 'off'
+    for:
+      seconds: 3
+  conditions:
+  - condition: device
+    type: is_occupied
+    device_id: b786511fc6b1a9c3aabf54da7c135a14
+    entity_id: 1632b0cdefcafef848f3d4bec571d321
+    domain: binary_sensor
+  actions:
   - action: script.general_lighting
-    metadata: {}
-    data: {}
   mode: single
 - id: '1770886263951'
   alias: Garage Door Open Alert
@@ -107,8 +94,9 @@
   actions:
   - variables:
       report_title: WARNING - Garage Door Open
-      report_message: |
-        The garage door has been open for 5 minutes.
+      report_message: 'The garage door has been open for 5 minutes.
+
+        '
   - action: notify.notify
     continue_on_error: true
     data:
@@ -152,8 +140,9 @@
   actions:
   - variables:
       report_title: WARNING - Balcony Door Open (Rain)
-      report_message: |
-        It has been raining outside - please close the balcony door.
+      report_message: 'It has been raining outside - please close the balcony door.
+
+        '
   - action: notify.notify
     continue_on_error: true
     data:
@@ -197,8 +186,9 @@
   actions:
   - variables:
       report_title: WARNING - Balcony Door Open (Wind)
-      report_message: |
-        It is windy outside - please close the balcony door.
+      report_message: 'It is windy outside - please close the balcony door.
+
+        '
   - action: notify.notify
     continue_on_error: true
     data:
@@ -232,8 +222,9 @@
   actions:
   - variables:
       report_title: WARNING - Balcony Door Open (Night)
-      report_message: |
-        Please keep the balcony door closed for night time.
+      report_message: 'Please keep the balcony door closed for night time.
+
+        '
   - action: notify.notify
     continue_on_error: true
     data:
@@ -284,11 +275,18 @@
   actions:
   - variables:
       report_title: WARNING - Patio Doors Open (Rain)
-      report_message: |
-        It has been raining outside - please close the patio doors.
+      report_message: 'It has been raining outside - please close the patio doors.
 
-        Patio door 1: {{ 'Open' if is_state('binary_sensor.patio_door_1_opening', 'on') else ('Closed' if is_state('binary_sensor.patio_door_1_opening', 'off') else 'Unknown') }}
-        Patio door 2: {{ 'Open' if is_state('binary_sensor.patio_door_2_opening', 'on') else ('Closed' if is_state('binary_sensor.patio_door_2_opening', 'off') else 'Unknown') }}
+
+        Patio door 1: {{ ''Open'' if is_state(''binary_sensor.patio_door_1_opening'',
+        ''on'') else (''Closed'' if is_state(''binary_sensor.patio_door_1_opening'',
+        ''off'') else ''Unknown'') }}
+
+        Patio door 2: {{ ''Open'' if is_state(''binary_sensor.patio_door_2_opening'',
+        ''on'') else (''Closed'' if is_state(''binary_sensor.patio_door_2_opening'',
+        ''off'') else ''Unknown'') }}
+
+        '
   - action: notify.notify
     continue_on_error: true
     data:
@@ -339,11 +337,18 @@
   actions:
   - variables:
       report_title: WARNING - Patio Doors Open (Wind)
-      report_message: |
-        It is windy outside - please close the patio doors.
+      report_message: 'It is windy outside - please close the patio doors.
 
-        Patio door 1: {{ 'Open' if is_state('binary_sensor.patio_door_1_opening', 'on') else ('Closed' if is_state('binary_sensor.patio_door_1_opening', 'off') else 'Unknown') }}
-        Patio door 2: {{ 'Open' if is_state('binary_sensor.patio_door_2_opening', 'on') else ('Closed' if is_state('binary_sensor.patio_door_2_opening', 'off') else 'Unknown') }}
+
+        Patio door 1: {{ ''Open'' if is_state(''binary_sensor.patio_door_1_opening'',
+        ''on'') else (''Closed'' if is_state(''binary_sensor.patio_door_1_opening'',
+        ''off'') else ''Unknown'') }}
+
+        Patio door 2: {{ ''Open'' if is_state(''binary_sensor.patio_door_2_opening'',
+        ''on'') else (''Closed'' if is_state(''binary_sensor.patio_door_2_opening'',
+        ''off'') else ''Unknown'') }}
+
+        '
   - action: notify.notify
     continue_on_error: true
     data:
@@ -383,11 +388,18 @@
   actions:
   - variables:
       report_title: WARNING - Patio Doors Open (Night)
-      report_message: |
-        Please keep the patio doors closed for night time.
+      report_message: 'Please keep the patio doors closed for night time.
 
-        Patio door 1: {{ 'Open' if is_state('binary_sensor.patio_door_1_opening', 'on') else ('Closed' if is_state('binary_sensor.patio_door_1_opening', 'off') else 'Unknown') }}
-        Patio door 2: {{ 'Open' if is_state('binary_sensor.patio_door_2_opening', 'on') else ('Closed' if is_state('binary_sensor.patio_door_2_opening', 'off') else 'Unknown') }}
+
+        Patio door 1: {{ ''Open'' if is_state(''binary_sensor.patio_door_1_opening'',
+        ''on'') else (''Closed'' if is_state(''binary_sensor.patio_door_1_opening'',
+        ''off'') else ''Unknown'') }}
+
+        Patio door 2: {{ ''Open'' if is_state(''binary_sensor.patio_door_2_opening'',
+        ''on'') else (''Closed'' if is_state(''binary_sensor.patio_door_2_opening'',
+        ''off'') else ''Unknown'') }}
+
+        '
   - action: notify.notify
     continue_on_error: true
     data:
@@ -512,7 +524,7 @@
     data: {}
   mode: single
 - id: '1774072161880'
-  alias: Enter Home Theatre
+  alias: Home Theatre – Room Occupied
   description: ''
   triggers:
   - type: occupied
@@ -540,7 +552,7 @@
     data: {}
   mode: single
 - id: '1774072271116'
-  alias: New automation
+  alias: Home Theatre – Room Vacant
   description: ''
   triggers:
   - type: not_occupied
@@ -723,8 +735,9 @@
   actions:
   - variables:
       report_title: WARNING - Front Door Open
-      report_message: |
-        The front door has been open for 5 minutes.
+      report_message: 'The front door has been open for 5 minutes.
+
+        '
   - action: notify.notify
     continue_on_error: true
     data:
@@ -1545,3 +1558,22 @@
       fault_reason: '{{ fault_reason }}'
   mode: queued
   max: 20
+- id: '1797377170686'
+  alias: HT - Playback Diagnostics
+  description: Temporary home theatre playback investigation
+  triggers:
+  - trigger: time_pattern
+    seconds: /10
+  conditions: []
+  actions:
+  - action: logbook.log
+    data:
+      name: HT Playback Diagnostics
+      message: "{% for entity in [\n  'media_player.shield',\n  'media_player.shield_3',\n
+        \ 'media_player.eba8c0ec'\n] %}\n{{ entity }}:\nState: {{ states(entity) }}\nApp:
+        {{ state_attr(entity, 'app_name') }}\nSource: {{ state_attr(entity, 'source')
+        }}\nTitle: {{ state_attr(entity, 'media_title') }}\nContent type: {{ state_attr(entity,
+        'media_content_type') }}\nPosition: {{ state_attr(entity, 'media_position')
+        }}\n\n{% endfor %}\n"
+      entity_id: '{{ this.entity_id }}'
+  mode: single
