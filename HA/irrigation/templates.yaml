@@ -1,0 +1,121 @@
+# Home Assistant template list. Append to templates.yaml under template: !include templates.yaml
+# Or indent the entire list two spaces beneath your existing template: key.
+# Observation only. No irrigation scripts or valve services are called.
+
+- triggers:
+    - trigger: time_pattern
+      minutes: "/5"
+    - trigger: sun
+      event: sunrise
+      id: dawn
+    - trigger: sun
+      event: sunset
+      id: dusk
+  conditions:
+    - condition: template
+      value_template: "{{ trigger.id in ['dawn','dusk'] or is_state('sun.sun','above_horizon') }}"
+  actions:
+    - variables:
+        outdoor: sensor.gw2000c_outdoor_temperature
+        today: "{{ now().date().isoformat() }}"
+    - variables:
+        sample: >-
+          {% set x = states(outdoor) | float(none) %}
+          {{ x if trigger.id not in ['dawn','dusk'] and x is not none
+             and -20 <= x <= 60 and state_attr(outdoor,'unit_of_measurement') == '°C'
+             else none }}
+  sensor:
+    - name: Irrigation daylight actual
+      unique_id: irrigation_daylight_actual_v1
+      device_class: temperature
+      unit_of_measurement: "°C"
+      state: >-
+        {% set same = this.attributes.get('day') == today and trigger.id != 'dawn' %}
+        {% set total = this.attributes.get('total',0) | float(0) if same else 0 %}
+        {% set count = this.attributes.get('samples',0) | int(0) if same else 0 %}
+        {% set n = count + (1 if sample is number else 0) %}
+        {{ ((total + (sample | float(0))) / n) | round(2) if n else none }}
+      attributes:
+        day: "{{ today }}"
+        samples: >-
+          {% set same = this.attributes.get('day') == today and trigger.id != 'dawn' %}
+          {% set count = this.attributes.get('samples',0) | int(0) if same else 0 %}
+          {{ count + (1 if sample is number else 0) }}
+        total: >-
+          {% set same = this.attributes.get('day') == today and trigger.id != 'dawn' %}
+          {% set total = this.attributes.get('total',0) | float(0) if same else 0 %}
+          {{ (total + (sample | float(0))) | round(4) }}
+        sunrise_timestamp: >-
+          {{ as_timestamp(now()) if trigger.id == 'dawn' else
+             (this.attributes.get('sunrise_timestamp') if this.attributes.get('day') == today else none) }}
+        complete: >-
+          {% set dawn = this.attributes.get('sunrise_timestamp') | float(none) %}
+          {% set count = this.attributes.get('samples',0) | int(0) %}
+          {{ trigger.id == 'dusk' and this.attributes.get('day') == today
+             and dawn is not none and count > 0
+             and count * 300 >= 0.90 * (as_timestamp(now()) - dawn) }}
+
+# After sunset both next sun events refer to tomorrow. Refresh at 21:45 before the 22:00 decision.
+- triggers:
+    - trigger: time_pattern
+      minutes: "45"
+    - trigger: sun
+      event: sunset
+      offset: "00:02:00"
+    - trigger: homeassistant
+      event: start
+  conditions:
+    - condition: template
+      value_template: >-
+        {{ now().hour >= 15 and is_state('sun.sun','below_horizon') }}
+  actions:
+    - action: weather.get_forecasts
+      target:
+        entity_id: weather.outside_brighton_hourly
+      data:
+        type: hourly
+      response_variable: bom
+      continue_on_error: true
+    - variables:
+        tomorrow: "{{ (now().date() + timedelta(days=1)).isoformat() }}"
+        dawn_ts: "{{ as_timestamp(state_attr('sun.sun','next_rising'), none) }}"
+        dusk_ts: "{{ as_timestamp(state_attr('sun.sun','next_setting'), none) }}"
+    - variables:
+        daylight: >-
+          {% set rows = (bom | default({},true)).get('weather.outside_brighton_hourly',{}).get('forecast',[]) or [] %}
+          {% set ns = namespace(hours=[], weighted=0, seconds=0) %}
+          {% if dawn_ts is number and dusk_ts is number and dawn_ts < dusk_ts
+                and (dawn_ts | timestamp_custom('%Y-%m-%d', true)) == tomorrow
+                and (dusk_ts | timestamp_custom('%Y-%m-%d', true)) == tomorrow %}
+            {% for row in rows %}
+              {% set dt = as_datetime(row.datetime | default(''), none) %}
+              {% set temp = row.temperature | default(none) | float(none) %}
+              {% if dt is not none and temp is not none and -20 <= temp <= 60 %}
+                {% if dt.tzinfo is none %}
+                  {% set dt = dt.replace(tzinfo=now().tzinfo) %}
+                {% endif %}
+                {% set ts = as_timestamp(dt) %}
+                {% set overlap = ([ts + 3600, dusk_ts] | min) - ([ts, dawn_ts] | max) %}
+                {% if overlap > 0 and ts not in ns.hours and dt.minute == 0 and dt.second == 0 %}
+                  {% set ns.hours = ns.hours + [ts] %}
+                  {% set ns.seconds = ns.seconds + overlap %}
+                  {% set ns.weighted = ns.weighted + temp * overlap %}
+                {% endif %}
+              {% endif %}
+            {% endfor %}
+          {% endif %}
+          {% set ok = ns.seconds > 0 and (ns.seconds - (dusk_ts - dawn_ts)) | abs < 1 %}
+          {{ dict(mean=(ns.weighted / ns.seconds) | round(2) if ok else none,
+                  hours=ns.hours | count, complete=ok) }}
+  sensor:
+    - name: Irrigation daylight forecast
+      unique_id: irrigation_daylight_forecast_v1
+      device_class: temperature
+      unit_of_measurement: "°C"
+      state: "{{ daylight.mean }}"
+      attributes:
+        day: "{{ tomorrow }}"
+        hourly_records: "{{ daylight.hours }}"
+        complete: "{{ daylight.complete }}"
+        checked_at: "{{ now().isoformat() }}"
+        

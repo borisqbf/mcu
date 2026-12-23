@@ -9,6 +9,7 @@ conditions: []
 actions:
   - variables:
       dry_run: true
+      daylight_threshold: 30
       standard_volume: 200
       soil_moisture_skip_threshold: 60
       hot_weather_threshold: 30
@@ -74,13 +75,8 @@ actions:
           {% endif %}
         {% endfor %} {{ ns.items }}
   - variables:
-      hourly_rain_valid: |
-        {{ hourly_forecast | count >= 24
-           and hourly_forecast
-             | selectattr('precipitation', 'defined')
-             | map(attribute='precipitation')
-             | select('number')
-             | list | count >= 24 }}
+      rain_low_mm: '{{ states(''sensor.outside_brighton_rain_amount_min_1'') | float(none) }}'
+      rain_high_mm: '{{ states(''sensor.outside_brighton_rain_amount_max_1'') | float(none) }}'
       hourly_temp_valid: |
         {{ hourly_forecast | count >= 24
            and hourly_forecast
@@ -89,15 +85,10 @@ actions:
              | select('number')
              | list | count >= 24 }}
   - variables:
-      forecast_rain: |
-        {% if hourly_rain_valid %}
-          {{ hourly_forecast
-             | map(attribute='precipitation')
-             | sum | round(2) }}
-        {% else %}
-          {{ states('sensor.outside_brighton_rain_amount_max_1')
-             | float(none) }}
-        {% endif %}
+      forecast_rain: >-
+        {% set low = rain_low_mm | float(none) %} {% set high = rain_high_mm |
+        float(none) %} {{ ((low + high) / 2) | round(1)
+           if low is not none and high is not none and 0 <= low <= high else none }}
       forecast_max_temp: |
         {% if hourly_temp_valid %}
           {{ hourly_forecast
@@ -107,15 +98,10 @@ actions:
           {{ states('sensor.outside_brighton_temp_max_1')
              | float(none) }}
         {% endif %}
-      forecast_rain_source: |
-        {% if hourly_rain_valid %}
-          BOM hourly
-        {% elif is_number(states(
-          'sensor.outside_brighton_rain_amount_max_1')) %}
-          BOM daily
-        {% else %}
-          Unavailable
-        {% endif %}
+  - variables:
+      forecast_rain_source: >-
+        {{ 'BOM daily (midpoint)' if is_number(forecast_rain) else 'Unavailable'
+        }}
       forecast_temp_source: |
         {% if hourly_temp_valid %}
           BOM hourly
@@ -126,6 +112,16 @@ actions:
           Unavailable
         {% endif %}
   - variables:
+      daylight_today: >-
+        {% set e = 'sensor.irrigation_daylight_actual' %} {% set v = states(e) |
+        float(none) %} {{ v if state_attr(e,'complete') == true and
+           state_attr(e,'day') == now().date().isoformat() and
+           v is not none and -20 <= v <= 60 else none }}
+      daylight_tomorrow: >-
+        {% set e = 'sensor.irrigation_daylight_forecast' %} {% set v = states(e)
+        | float(none) %} {{ v if state_attr(e,'complete') == true and
+           state_attr(e,'day') == (now().date() + timedelta(days=1)).isoformat() and
+           v is not none and -20 <= v <= 60 else none }}
       season: |
         {% if current_month in [12, 1, 2] %}
           Summer
@@ -136,6 +132,10 @@ actions:
         {% else %}
           Spring
         {% endif %}
+  - variables:
+      sustained_heat: |-
+        {{ (daylight_today | float(-99)) > daylight_threshold or
+           (daylight_tomorrow | float(-99)) > daylight_threshold }}
       hot_weather: |
         {{ (actual_max_temp is not none
             and actual_max_temp > hot_weather_threshold)
@@ -144,7 +144,7 @@ actions:
             and forecast_max_temp > hot_weather_threshold) }}
   - variables:
       irrigation_interval: |
-        {% if hot_weather %}
+        {% if hot_weather or sustained_heat %}
           {{ hot_weather_interval }}
         {% elif season == 'Summer' %}
           {{ summer_interval }}
@@ -189,13 +189,18 @@ actions:
         {% endif %}
   - variables:
       forecast_multiplier: |
-        {% if forecast_rain is none %}
+        {% set rain = forecast_rain | float(none) %}
+        {% if rain is none %}
           1
-        {% elif forecast_rain >= forecast_rain_high %}
+        {% elif sustained_heat %}
+          {# Apply this fraction after accounting for measured rain. #}
+          {{ 0 if rain >= 30 else 0.25 if rain >= 20 else
+             0.5 if rain >= 10 else 0.75 if rain >= 5 else 1 }}
+        {% elif rain >= forecast_rain_high %}
           0
-        {% elif forecast_rain >= forecast_rain_medium %}
+        {% elif rain >= forecast_rain_medium %}
           0.5
-        {% elif forecast_rain >= forecast_rain_low %}
+        {% elif rain >= forecast_rain_low %}
           0.75
         {% else %}
           1
@@ -308,7 +313,19 @@ actions:
 
         Season: {{ season }}
 
-        Hot weather: {{ 'Yes' if hot_weather else 'No' }}
+        Peak above {{ hot_weather_threshold }} °C: {{ 'Yes' if hot_weather else
+        'No' }}
+
+        Daylight today: {{ (daylight_today ~ ' °C') if daylight_today is number
+        else 'Incomplete or unavailable' }}
+
+        Daylight tomorrow: {{ (daylight_tomorrow ~ ' °C') if daylight_tomorrow
+        is number else 'Incomplete or unavailable' }}
+
+        Sustained heat: {{ 'Yes' if sustained_heat else 'No' }}
+
+        Forecast skip threshold: {{ 30 if sustained_heat else forecast_rain_high
+        }} mm
 
         Irrigation interval: {{ irrigation_interval }} day(s)
 
@@ -335,7 +352,8 @@ actions:
 
         Temperature source: {{ forecast_temp_source }}
 
-        Expected rainfall: {{ forecast_rain }} mm
+        Expected rainfall: {{ (forecast_rain | string ~ ' mm') if
+        is_number(forecast_rain) else 'Unavailable' }}
 
         Rainfall source: {{ forecast_rain_source }}
 
